@@ -19,7 +19,7 @@ export interface CharDef {
 
 export const ROSTER: CharDef[] = [
   { id: 'rookie', ru: 'Новичок', en: 'Rookie', price: 0, ads: 0 },
-  { id: 'sparky', ru: 'Искра', en: 'Sparky', price: 150, ads: 1 },
+  { id: 'sparky', ru: 'Искра', en: 'Sparky', price: 60, ads: 1 },   // за одну лёгкую победу: первая награда — сразу (аудит 04.12)
   { id: 'nana', ru: 'Нана', en: 'Nana', price: 200, ads: 1 },
   { id: 'biscuit', ru: 'Пончик', en: 'Biscuit', price: 250, ads: 2 },
   { id: 'patch', ru: 'Пират', en: 'Patch', price: 300, ads: 2 },

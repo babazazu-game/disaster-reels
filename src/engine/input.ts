@@ -54,7 +54,7 @@ export class Input {
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     // Уход фокуса: keyup не придёт, и персонаж «залипнет» в беге.
-    addEventListener('blur', () => { this.keys.clear(); this.mouseDown = false; });
+    addEventListener('blur', () => { this.keys.clear(); this.mouseDown = false; this.touchJump = false; this.jumpId = null; this.stick = null; this.lookId = null; });
     document.addEventListener('contextmenu', (e) => e.preventDefault());   // п. 1.6.2.7
 
     // Мышь: тянуть любой кнопкой — крутить камеру (в Роблоксе ПКМ, но ЛКМ дети жмут чаще).
@@ -109,7 +109,7 @@ export class Input {
   /** Джойстик и прыжок прячем под меню/паузой/итогом (заказчик: «в меню видно кнопку прыжок»). Отпускаем всё зажатое. */
   setVisible(v: boolean): void {
     this.ui.style.visibility = v ? '' : 'hidden';
-    if (!v) { this.stick = null; this.touchJump = false; this.base.classList.remove('show'); this.jumpBtn.classList.remove('down'); }
+    if (!v) { this.stick = null; this.touchJump = false; this.jumpId = null; this.lookId = null; this.base.classList.remove('show'); this.jumpBtn.classList.remove('down'); }
   }
 
   /** Обучение: кнопка прыжка пульсирует. */
@@ -125,6 +125,8 @@ export class Input {
     this.base.classList.toggle('ghost', on && !this.stick);
   }
 
+  private jumpId: number | null = null;
+
   private onTouch(e: TouchEvent, phase: 'start' | 'move' | 'end'): void {
     // Касание кнопок интерфейса (меню, магазин, настройки) — не наше: preventDefault
     // здесь гасил их click, и на телефоне «Играть» не нажималось.
@@ -137,7 +139,7 @@ export class Input {
     for (const t of Array.from(e.changedTouches)) {
       const inJump = t.clientX >= jr.left - pad && t.clientX <= jr.right + pad && t.clientY >= jr.top - pad && t.clientY <= jr.bottom + pad;
       if (phase === 'start') {
-        if (inJump) { this.touchJump = true; this.jumpBtn.classList.add('down'); continue; }
+        if (inJump) { this.touchJump = true; this.jumpId = t.identifier; this.jumpBtn.classList.add('down'); continue; }
         if (t.clientX < innerWidth * 0.45 && !this.stick) {
           this.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
           this.base.style.left = t.clientX + 'px'; this.base.style.top = t.clientY + 'px';
@@ -155,7 +157,8 @@ export class Input {
       } else {
         if (this.stick && t.identifier === this.stick.id) { this.stick = null; this.base.classList.remove('show'); }
         if (t.identifier === this.lookId) this.lookId = null;
-        if (inJump || e.touches.length === 0) { this.touchJump = false; this.jumpBtn.classList.remove('down'); }
+        // прыжок отпускаем по ТОМУ ЖЕ пальцу, где бы он ни поднялся (увёл палец с кнопки при зажатом джойстике — прыжок залипал)
+        if (t.identifier === this.jumpId || e.touches.length === 0) { this.touchJump = false; this.jumpId = null; this.jumpBtn.classList.remove('down'); }
       }
     }
   }

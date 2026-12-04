@@ -30,12 +30,12 @@ import { loadChar, type CharModel } from './engine/charModel.ts';
 import { ROSTER, charById, roundCoins } from './game/roster.ts';
 import { Particles } from './engine/particles.ts';
 import { Surface, Hail, Lava, Flames, boltTexture, Cell, GROUND_Y } from './game/chaos.ts';
-import { Reels, type ReelResult } from './game/reels.ts';
+import { Reels, reelIconPos, type ReelResult } from './game/reels.ts';
 import { Tutorial } from './game/tutorial.ts';
 import { Encyclopedia } from './game/encyclopedia.ts';
 import { Leaderboard, demoRows } from './game/leaderboard.ts';
 import { Creatures } from './game/creatures.ts';
-import { agree, phrase, ADJ_IDS, NOUN_IDS, type AdjId, type NounId } from './game/words.ts';
+import { agree, phrase, ADJ_IDS, NOUN_IDS, ADJS, NOUNS, type AdjId, type NounId } from './game/words.ts';
 import { RoundUi } from './game/roundUi.ts';
 import { ArenaBots, type Spot } from './game/arenaBots.ts';
 import { L } from './i18n.ts';
@@ -82,7 +82,7 @@ const ROUND = 60;
  * Волны задаёт барабан: три за раунд, каждая ПОВЕРХ прошлой (огонь и лёд на земле
  * остаются). Финал — лава ступенями под метеоритным дождём. Первый барабан — до пяти.
  */
-const INTRO = 1.5;                  // реальных секунд до первого барабана («Выживи 60 секунд!»)
+const INTRO = 0.8;                  // реальных секунд до первого барабана («Выживи 60 секунд!»)
 const REELS_AT = [0, 15, 30];       // по игровому времени
 /**
  * Финал: лава поднимается СТУПЕНЯМИ (земля → выше ящиков и плит → выше второго холма),
@@ -745,8 +745,14 @@ export function createScene(parent: HTMLElement): Game {
       menu.showResult({ win, title: win ? L('ТЫ ВЫЖИЛ!', 'YOU SURVIVED!') : L('ТЫ ПОГИБ', 'YOU DIED'), cause: win ? undefined : deathCause,
         time, round: ROUND, botsAlive: bots.alive + (win ? 1 : 0), botsTotal: DUMMIES + 1,   // «игроки», не «боты» (заказчик: пусть думают, что это люди)
         best: Math.max(was, time), newBest: newBest && was > 0, difficulty: diff, coins, total: progress.snapshot().coins,
-        canRevive: !win && !revived && t < ROUND - 3 });
+        canRevive: !win && !revived && t < ROUND - 3, goal: nextGoal() });
     }, 700);
+  };
+  /** Самый дешёвый ещё не купленный персонаж — цель на экране итога. */
+  const nextGoal = () => {
+    const owned = charState().owned;
+    const c = ROSTER.filter((x) => x.price > 0 && !owned.includes(x.id)).sort((a, b) => a.price - b.price)[0];
+    return c ? { id: c.id, name: L(c.ru, c.en), price: c.price } : undefined;
   };
   /* ── «Ожить» за ролик: раз за попытку (Playgama 2.2), на самом высоком месте арены, 2 сердечка и 3 с мигания ── */
   let revived = false, paidCoins = 0;
@@ -849,10 +855,13 @@ export function createScene(parent: HTMLElement): Game {
   };
   /* Полноэкранная реклама — только в логической паузе (Playgama 2.1.3): по нажатию «Играть»/«Ещё раз» ПОСЛЕ
    * сыгранного раунда, никогда поверх игры и не на самом первом запуске. Частоту решает Bridge. */
-  let roundsPlayed = 0, adBusy = false;
+  // не чаще раза в 2,5 минуты и никогда перед первым «Ещё раз» (телеметрия Playgama: ~4 ролика за сессию — дети уходили)
+  const AD_GAP = 150_000;
+  let roundsPlayed = 0, adBusy = false, lastAdAt = performance.now();
   const startAfterAd = async () => {
     if (adBusy) return;
-    if (roundsPlayed > 0) {
+    if (roundsPlayed >= 2 && performance.now() - lastAdAt >= AD_GAP) {
+      lastAdAt = performance.now();
       adBusy = true;
       try { await interstitialBetweenLevels(); } catch { /* не показали — просто играем */ } finally { adBusy = false; }
     }
@@ -891,22 +900,34 @@ export function createScene(parent: HTMLElement): Game {
   const onReel = (r: ReelResult) => {
     if (state !== 'play') return;
     started = true;   // время раунда пошло с первой волной
-    ui.announce(phrase(r.n, r.adj, r.noun), ADJ_COLOR[r.adj]);
-    reelLog.push(phrase(r.n, r.adj, r.noun));
-    // энциклопедия: новое существо/свойство открывается
+    // честное число: сложность и великаны режут волну — цифра на ленте и во фразе та, что выйдет на самом деле
+    const real = creatures.count(r);
+    if (real !== r.n) reels.setCount(real);
+    ui.announce(phrase(real, r.adj, r.noun), ADJ_COLOR[r.adj]);
+    reelLog.push(phrase(real, r.adj, r.noun));
+    // энциклопедия: новое существо/свойство открывается — и это видно сразу, всплывашкой
     const seen = progress.snapshot().seen ?? [];
     const add = [r.adj, r.noun].filter((id) => !seen.includes(id));
-    if (add.length) progress.patch({ seen: [...seen, ...add] });
+    if (add.length) {
+      progress.patch({ seen: [...seen, ...add] });
+      const id = add[add.length - 1];
+      const name = id in ADJS ? L(ADJS[id as AdjId].ru.m, ADJS[id as AdjId].en) : L(NOUNS[id as NounId].ru.one, NOUNS[id as NounId].en[0]);
+      setTimeout(() => { if (state === 'play') { ui.newCard(L('Новая карточка!', 'New card!'), name, reelIconPos(id as AdjId | NounId)); sfx.play('checkpoint', 0, 0.5, 1.5); } }, 900);
+    }
     voice(r);
     creatures.start(r);
+    // первая волна раунда: один крупный метеор прямо в игрока, с меткой — сразу понятно, что надо бежать
+    if (reelNo === 1 && r.noun !== 'meteor') setTimeout(() => { if (state === 'play' && mode === 'round') { creatures.start({ n: 1, adj: 'plain', noun: 'meteor' }, 1); ui.announce(L('БЕГИ ИЗ КРУГА!', 'RUN OUT OF THE CIRCLE!'), '#ff6a3a'); } }, 2600);
   };
 
   const runScript = (dt: number) => {
     if (!started) {
       // до первой волны время не идёт: игрок осматривается, потом барабан
-      if (state === 'play' && reelNo === 0 && (introT -= dt) <= 0) { reels.spin(onReel, reelPlan(0)); reelNo++; }
+      if (state === 'play' && reelNo === 0 && (introT -= dt) <= 0) { reels.spin(onReel, reelPlan(0), { oneTap: true, auto: 3 }); reelNo++; }
       return;
     }
+    // погиб — сценарий стоит: за экраном итога не встаёт лава и не тикает время (иначе «ожить» после паузы = сразу победа)
+    if (state === 'dead') return;
     t += dt;
     if (state === 'play') ui.setTime(ROUND - t);
     if (state === 'play' && reelNo < REELS_AT.length && t >= REELS_AT[reelNo]) { reels.spin(onReel, reelPlan(reelNo)); reelNo++; }

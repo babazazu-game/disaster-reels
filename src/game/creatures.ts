@@ -476,12 +476,18 @@ export class Creatures {
   /** roam: насколько круг блуждания тянется к игроку (0 — по всему острову, 1 — вокруг игрока). */
   readonly level = { runners: 1, speed: 1, chase: CHASE, roam: 0.65 };
 
+  /** Сколько выйдет на самом деле: барабан показывает именно это число (обещал «5» — пришло 5). */
+  count(r: ReelResult): number {
+    const run = RUNNERS.includes(r.noun);
+    const n = run ? Math.min(FEW[r.noun] ?? 99, Math.max(1, Math.round(runners(r.n) * this.level.runners))) : Math.min(r.noun === 'boulder' ? ROLL_MAX : 30, r.n);
+    return r.adj === 'giant' ? Math.min(run ? 3 : 6, Math.max(1, Math.ceil(n / 3))) : n;
+  }
+
   start(r: ReelResult, aim = 0.25): void {
     const run = RUNNERS.includes(r.noun);
-    let n = run ? Math.min(FEW[r.noun] ?? 99, Math.max(1, Math.round(runners(r.n) * this.level.runners))) : Math.min(r.noun === 'boulder' ? ROLL_MAX : 30, r.n), s = 1;
-    if (r.adj === 'giant') { n = Math.min(run ? 3 : 6, Math.max(1, Math.ceil(n / 3))); s = 2.2; }
-    if (r.n === 1) s *= 1.7;               // одиночка — крупнее, чтобы «1» не была скучной
-    this.waves.push({ r, left: n, gap: Math.min(0.7, (run ? 4 : EVENT_TIME) / n), next: 0, s, t: 0, aim });
+    const n = this.count(r), s = r.adj === 'giant' ? 2.2 : 1;
+    const big = r.n === 1 ? s * 1.7 : s;               // одиночка — крупнее, чтобы «1» не была скучной
+    this.waves.push({ r, left: n, gap: Math.min(0.7, (run ? 4 : EVENT_TIME) / n), next: 0, s: big, t: 0, aim });
   }
 
   reset(): void {

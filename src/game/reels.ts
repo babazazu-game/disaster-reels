@@ -64,6 +64,9 @@ export class Reels {
   open = false;
   private hideTimer = 0;
   private badge: HTMLElement;
+  /** Первый барабан раунда: одно нажатие СТОП останавливает все ленты (ребёнок сразу в игре). */
+  private oneTap = false;
+  private gap = AUTO_GAP;
 
   constructor(parent: HTMLElement, stopLabel: string) {
     injectCss();
@@ -121,13 +124,16 @@ export class Reels {
     });
   }
 
-  spin(onDone: (r: ReelResult) => void, forced: Partial<ReelResult> | null = null): void {
+  spin(onDone: (r: ReelResult) => void, forced: Partial<ReelResult> | null = null, opts: { oneTap?: boolean; auto?: number } = {}): void {
     clearTimeout(this.hideTimer);
+    this.oneTap = !!opts.oneTap;
+    this.gap = AUTO_GAP;
+    for (const sl of this.lanes[0].slots) sl.classList.remove('recount');
     this.onDone = onDone;
     this.forced = forced;
     this.stopped = 0;
     this.landed = 0;
-    this.autoT = AUTO_STOP;
+    this.autoT = opts.auto ?? AUTO_STOP;
     for (const lane of this.lanes) {
       lane.position = Math.random() * lane.list.length;
       lane.brake = null;
@@ -163,10 +169,11 @@ export class Reels {
 
   /** Нажатие СТОП — останавливает следующую ленту. */
   press(): void {
-    if (!this.open || this.stopped === this.lanes.length) return;
+    if (!this.open || this.stopped === this.lanes.length || (this.oneTap && this.stopped > 0)) return;
     sfx.play('click', 0.05);
     this.stop();
-    this.autoT = AUTO_STOP;
+    // одно нажатие на первом барабане: остальные ленты встают сами быстрой дробью
+    if (this.oneTap) { this.gap = 0.22; this.autoT = 0.22; } else this.autoT = AUTO_STOP;
   }
 
   private stop(): void {
@@ -192,7 +199,7 @@ export class Reels {
       this.advance(this.autoT);
       dt -= this.autoT;
       this.stop();
-      this.autoT = AUTO_GAP;
+      this.autoT = this.gap;
     }
     this.autoT -= dt;
     this.advance(dt);
@@ -259,10 +266,19 @@ export class Reels {
     lane.track.style.transform = `translateY(${(lane.position - center) * PITCH}%)`;
   }
 
+  /** Честное число: сколько существ выйдет на самом деле (сложность и великаны режут волну) — цифра на ленте меняется. */
+  setCount(n: number): void {
+    const slot = this.lanes[0].slots[2];
+    if (slot.textContent === String(n)) return;
+    slot.textContent = String(n);
+    clearTimeout(this.hideTimer); this.hideTimer = window.setTimeout(() => this.hide(), 1000);   // успеть увидеть новую цифру
+    slot.classList.remove('recount'); void slot.offsetWidth; slot.classList.add('recount');
+  }
+
   private renderControls(): void {
     const left = this.lanes.length - this.stopped;
     this.badge.textContent = String(left);
-    this.badge.style.display = left ? '' : 'none';
+    this.badge.style.display = left && !this.oneTap ? '' : 'none';
     this.btn.disabled = left === 0;
     this.lanes.forEach(({ cell }, i) => cell.classList.toggle('next', i === this.stopped));
   }
@@ -315,6 +331,8 @@ function injectCss(): void {
 .reel:first-child{flex:.65}
 .reel-track{position:absolute;inset:0}
 .reel.rolling .reel-track{filter:blur(.7px);will-change:transform}
+.reel-symbol span.recount{animation:reel-recount .5s ease-out;color:#ffe14a}
+@keyframes reel-recount{0%{transform:scale(1.8) rotate(-8deg)}60%{transform:scale(.9)}100%{transform:none}}
 .reel-symbol{position:absolute;inset-inline:0;height:${PITCH}%;display:grid;
   grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center}
 .reel i{display:block;width:min(100%,calc(var(--w)*.16));aspect-ratio:1;background:url(./assets/reel.webp?v=${__BUILD__}) 0 0/400% 600% no-repeat}

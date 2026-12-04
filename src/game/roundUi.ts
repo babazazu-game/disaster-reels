@@ -17,6 +17,8 @@ export class RoundUi {
   private title: HTMLDivElement;
   private sub: HTMLDivElement;
   private bannerT = 0;
+  private card: HTMLDivElement;
+  private cardT = 0;
   onRetry?: () => void;
 
   constructor(parent: HTMLElement) {
@@ -30,6 +32,7 @@ export class RoundUi {
     this.timerValue = this.timer.appendChild(document.createElement('span'));
     this.hearts = el('rui-hearts', parent);
     this.banner = el('rui-banner', parent);
+    this.card = el('rui-newcard', parent);
     this.panel = el('rui-panel', parent);
     const card = el('rui-card', this.panel);
     this.title = el('rui-title', card);
@@ -72,6 +75,19 @@ export class RoundUi {
     this.bannerT = 2.2;
   }
 
+  /** «Новая карточка!» — открыл существо или свойство для энциклопедии. pos — позиция значка в атласе барабана. */
+  newCard(title: string, name: string, pos: string): void {
+    this.card.replaceChildren();
+    const ic = this.card.appendChild(document.createElement('i'));
+    ic.style.backgroundPosition = pos;
+    const t = this.card.appendChild(document.createElement('span'));
+    const b = t.appendChild(document.createElement('b'));
+    b.textContent = title;
+    t.append(name);
+    this.card.classList.remove('show'); void this.card.offsetWidth; this.card.classList.add('show');
+    this.cardT = 2.6;
+  }
+
   /** Итог: кнопка доступна СРАЗУ (без принудительного ожидания — решение по итогам обсуждения). */
   showResult(title: string, sub: string, win: boolean): void {
     this.title.textContent = title;
@@ -85,11 +101,12 @@ export class RoundUi {
   /** Таймер и сердечки прячем под меню, надпись волны гасим сразу. */
   setHud(visible: boolean): void {
     this.timer.style.display = this.hearts.style.display = visible ? '' : 'none';
-    if (!visible) { this.bannerT = 0; this.banner.classList.remove('show'); }
+    if (!visible) { this.bannerT = 0; this.banner.classList.remove('show'); this.cardT = 0; this.card.classList.remove('show'); }
   }
 
   update(dt: number): void {
     if (this.bannerT > 0 && (this.bannerT -= dt) <= 0) this.banner.classList.remove('show');
+    if (this.cardT > 0 && (this.cardT -= dt) <= 0) this.card.classList.remove('show');
   }
 }
 
@@ -120,6 +137,13 @@ function injectCss(): void {
   const s = document.createElement('style');
   s.textContent = `
 :root{--u:min(1vw,1vh,8px)}
+.rui-newcard{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 76px);display:flex;align-items:center;gap:10px;padding:6px 16px 6px 8px;
+  border-radius:999px;background:#fff;border:3px solid #4f3471;box-shadow:0 4px 0 #4f3471;color:#2a1250;font:900 15px/1.1 Nunito,"Arial Black",system-ui,sans-serif;
+  transform:translate(-50%,-30px) scale(.6);opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.3,1.6,.5,1),opacity .25s;z-index:6}
+.rui-newcard.show{transform:translate(-50%,0) scale(1);opacity:1}
+.rui-newcard i{width:42px;height:42px;flex:none;background:url(./assets/reel.webp?v=${__BUILD__}) 0 0/400% 600% no-repeat}
+.rui-newcard span{display:flex;flex-direction:column;text-transform:uppercase}
+.rui-newcard b{color:#e0459a;font-size:12px;letter-spacing:.04em}
 .rui-timer,.rui-hearts,.rui-banner{--hud-u:min(1vh,8px);--hud-u:min(1dvh,8px);--hud-ink:#2a1250;--hud-font:Nunito,"Arial Black",system-ui,sans-serif}
 .rui-timer,.rui-hearts{position:absolute;top:calc(env(safe-area-inset-top) + max(8px,2.2*var(--u)));z-index:6;display:flex;pointer-events:none}
 .rui-timer{left:50%;translate:-50% 0;align-items:center;justify-content:center;gap:.28em;

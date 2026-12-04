@@ -23,6 +23,8 @@ export interface ResultInfo {
   total: number;
   /** Можно ожить за ролик (раз за попытку, только при гибели, только если у площадки есть ролики). */
   canRevive?: boolean;
+  /** Ближайший персонаж за монеты: видно, сколько осталось (причина сыграть ещё раз). */
+  goal?: { id: string; name: string; price: number };
 }
 
 type Screen = 'main' | 'result' | 'pause';
@@ -81,6 +83,8 @@ export class Menu {
   private readonly rewardAmount: HTMLSpanElement;
   private readonly doubleButton: HTMLButtonElement;
   private readonly reviveButton: HTMLButtonElement;
+  private readonly goalButton: HTMLButtonElement;
+  private goalT = 0;
   private readonly resultTitle: HTMLHeadingElement;
   private readonly cause: HTMLParagraphElement;
   private readonly record: HTMLSpanElement;
@@ -176,6 +180,8 @@ export class Menu {
     this.doubleButton = button(rewards, 'mnu-blue mnu-double', L('×2', '×2'), () => { void this.doubleReward(); });
     this.doubleButton.append(uiIcon('ad'));
     this.balances = [balance, coinBadge(rewards, 'mnu-result-wallet', L('Всего монет', 'Total coins'))];
+    // ближайший персонаж: «Искра 45/60» — полоска; монет хватает — кнопка ведёт к персонажам
+    this.goalButton = button(result, 'mnu-goal', '', () => this.onCharacters?.());
     // «Ожить за ролик» — над обычными кнопками, по желанию игрока (Playgama 2.2: только опция, раз за попытку)
     this.reviveButton = button(result, 'mnu-blue mnu-revive', L('ОЖИТЬ', 'REVIVE'), () => { void this.revive(); });
     this.reviveButton.append(uiIcon('ad'));
@@ -268,6 +274,29 @@ export class Menu {
     this.show('result', r.title);
     this.setCoins(r.total);
     this.countReward(r.coins);
+    this.paintGoal(r.goal, r.total);
+  }
+
+  private paintGoal(goal: ResultInfo['goal'], total: number): void {
+    const b = this.goalButton;
+    window.clearTimeout(this.goalT);
+    b.hidden = !goal;
+    if (!goal) return;
+    const { L } = this;
+    const ready = total >= goal.price;
+    b.classList.toggle('mnu-goal-ready', ready);
+    b.disabled = !ready;
+    b.replaceChildren();
+    const face = element('span', b, 'mnu-goal-face');
+    face.setAttribute('aria-hidden', 'true');
+    addUiImage(face, `chars/${goal.id}`, face.appendChild(icon('person')));
+    const col = element('span', b, 'mnu-goal-col');
+    const name = element('span', col, 'mnu-goal-name');
+    name.textContent = ready ? L(`${goal.name} — ЗАБРАТЬ!`, `${goal.name}: GET IT!`) : `${goal.name}  ${Math.min(total, goal.price)}/${goal.price}`;
+    const bar = element('span', col, 'mnu-goal-bar');
+    const fill = element('span', bar, 'mnu-goal-fill');
+    fill.style.width = '0%';
+    this.goalT = window.setTimeout(() => { fill.style.width = `${Math.min(100, (100 * total) / goal.price)}%`; }, 250);
   }
 
   showPause(muted: boolean): void {
@@ -723,6 +752,16 @@ function injectCss(): void {
 .mnu-bots svg { width:clamp(14px,calc(4 * var(--u)),30px); height:auto; }
 .mnu-bots .mnu-alive { color:#247b45; }
 .mnu-best-row { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:.4em; }
+.mnu-goal { display:flex; align-items:center; gap:10px; width:min(100%,340px); margin:2px auto 0; padding:6px 12px 6px 6px; border-radius:16px;
+  background:#f3ecff; border:3px solid #4f3471; color:#2a1250; font:900 clamp(14px,calc(2.6 * var(--u)),18px)/1.1 Nunito,"Arial Black",system-ui,sans-serif; cursor:default; opacity:1; -webkit-text-stroke:0; text-shadow:none; }
+.mnu-goal[hidden] { display:none; }
+.mnu-goal-ready { background:#ffe14a; cursor:pointer; box-shadow:0 4px 0 #4f3471; animation:mnu-goal-pulse 1s ease-in-out infinite; }
+@keyframes mnu-goal-pulse { 50% { transform:scale(1.04); } }
+.mnu-goal-face { width:44px; height:44px; flex:none; border-radius:12px; background:#fff; overflow:hidden; display:grid; place-items:center; }
+.mnu-goal-face img { width:100%; height:100%; object-fit:cover; }
+.mnu-goal-col { flex:1; display:flex; flex-direction:column; gap:5px; text-align:left; text-transform:uppercase; }
+.mnu-goal-bar { height:10px; border-radius:6px; background:#d8c8f2; overflow:hidden; }
+.mnu-goal-fill { display:block; height:100%; background:linear-gradient(90deg,#ffb92e,#ff7a2e); border-radius:6px; transition:width .9s cubic-bezier(.2,.8,.3,1); }
 .mnu-rewards {
   display:flex; align-items:center; justify-content:center; flex-wrap:wrap; column-gap:.65em; row-gap:5px;
   width:100%; font-variant-numeric:tabular-nums;
