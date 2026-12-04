@@ -66,6 +66,10 @@ export class Reels {
   private badge: HTMLElement;
   /** Первый барабан раунда: одно нажатие СТОП останавливает все ленты (ребёнок сразу в игре). */
   private oneTap = false;
+  /** Выбор свойства перед барабаном: две кнопки, ленты ждут, пока ребёнок выберет (или 4 с — выберется само). */
+  private choiceBox: HTMLDivElement;
+  private choiceT = 0;
+  private choiceOpts: AdjId[] | null = null;
   private gap = AUTO_GAP;
 
   constructor(parent: HTMLElement, stopLabel: string) {
@@ -114,7 +118,9 @@ export class Reels {
     this.badge = document.createElement('b');
     this.badge.className = 'reels-count';
     this.btn.appendChild(this.badge);
-    this.box.append(frame, this.btn);
+    this.choiceBox = document.createElement('div');
+    this.choiceBox.className = 'reels-choice';
+    this.box.append(frame, this.btn, this.choiceBox);
     parent.appendChild(this.box);
     addEventListener('keydown', (e) => {
       if (!this.spinning || (e.code !== 'KeyE' && e.code !== 'Enter')) return;
@@ -124,7 +130,7 @@ export class Reels {
     });
   }
 
-  spin(onDone: (r: ReelResult) => void, forced: Partial<ReelResult> | null = null, opts: { oneTap?: boolean; auto?: number } = {}): void {
+  spin(onDone: (r: ReelResult) => void, forced: Partial<ReelResult> | null = null, opts: { oneTap?: boolean; auto?: number; choice?: AdjId[] } = {}): void {
     clearTimeout(this.hideTimer);
     this.oneTap = !!opts.oneTap;
     this.gap = AUTO_GAP;
@@ -147,6 +153,41 @@ export class Reels {
     this.open = true;
     this.renderControls();
     sfx.play('spin', 0.04);   // трещотка колеса — барабан пошёл
+    this.choiceOpts = opts.choice ?? null;
+    this.box.classList.toggle('choosing', !!this.choiceOpts);
+    if (this.choiceOpts) this.showChoice(this.choiceOpts);
+  }
+
+  private showChoice(opts: AdjId[]): void {
+    this.choiceT = 4;
+    this.btn.disabled = true;
+    this.choiceBox.replaceChildren();
+    const h = document.createElement('b');
+    h.textContent = this.ru ? 'ВЫБЕРИ, КАКИЕ БУДУТ!' : 'PICK WHAT KIND!';
+    this.choiceBox.appendChild(h);
+    const row = document.createElement('div');
+    for (const id of opts) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const ic = document.createElement('i');
+      ic.style.backgroundPosition = iconPos(id);
+      const cap = document.createElement('span');
+      cap.textContent = this.ru ? ADJS[id].ru.pl : ADJS[id].en;
+      b.append(ic, cap);
+      b.addEventListener('click', () => this.pickChoice(id));
+      row.appendChild(b);
+    }
+    this.choiceBox.appendChild(row);
+  }
+
+  private pickChoice(id: AdjId): void {
+    if (!this.choiceOpts) return;
+    this.choiceOpts = null;
+    this.forced = { ...(this.forced ?? {}), adj: id };
+    this.box.classList.remove('choosing');
+    this.btn.disabled = false;
+    sfx.play('click', 0.05);
+    this.autoT = AUTO_STOP;
   }
 
   hide(): void {
@@ -169,7 +210,7 @@ export class Reels {
 
   /** Нажатие СТОП — останавливает следующую ленту. */
   press(): void {
-    if (!this.open || this.stopped === this.lanes.length || (this.oneTap && this.stopped > 0)) return;
+    if (!this.open || this.choiceOpts || this.stopped === this.lanes.length || (this.oneTap && this.stopped > 0)) return;
     sfx.play('click', 0.05);
     this.stop();
     // одно нажатие на первом барабане: остальные ленты встают сами быстрой дробью
@@ -194,6 +235,12 @@ export class Reels {
 
   update(dt: number): void {
     if (!this.open) return;
+    if (this.choiceOpts) {
+      // пока выбирают — ленты крутятся, но не останавливаются
+      if ((this.choiceT -= dt) <= 0) this.pickChoice(this.choiceOpts[Math.floor(Math.random() * this.choiceOpts.length)]);
+      this.advance(dt);
+      return;
+    }
     // Разбиваем длинный кадр по автостопам, чтобы сохранить интервал между лентами.
     while (this.stopped < this.lanes.length && dt >= this.autoT) {
       this.advance(this.autoT);
@@ -266,6 +313,12 @@ export class Reels {
     lane.track.style.transform = `translateY(${(lane.position - center) * PITCH}%)`;
   }
 
+  /** Золотой барабан (редкое выпадение): рамка вспыхивает золотом. */
+  gold(): void {
+    this.box.classList.remove('gold'); void this.box.offsetWidth; this.box.classList.add('gold');
+    clearTimeout(this.hideTimer); this.hideTimer = window.setTimeout(() => { this.box.classList.remove('gold'); this.hide(); }, 1300);
+  }
+
   /** Честное число: сколько существ выйдет на самом деле (сложность и великаны режут волну) — цифра на ленте меняется. */
   setCount(n: number): void {
     const slot = this.lanes[0].slots[2];
@@ -331,6 +384,15 @@ function injectCss(): void {
 .reel:first-child{flex:.65}
 .reel-track{position:absolute;inset:0}
 .reel.rolling .reel-track{filter:blur(.7px);will-change:transform}
+.reels-choice{display:none;position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:10px;padding:10px 14px;border-radius:20px;background:#fff;border:3px solid #4f3471;box-shadow:0 5px 0 #4f3471;text-align:center;font:900 16px/1.1 Nunito,"Arial Black",system-ui,sans-serif;color:#2a1250;z-index:3;white-space:nowrap}
+.reels.choosing .reels-choice{display:block;animation:reel-recount .4s ease-out}
+.reels.choosing .reels-stop{opacity:.35}
+.reels-choice div{display:flex;gap:12px;margin-top:8px;justify-content:center}
+.reels-choice button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:96px;padding:8px 10px;border-radius:16px;border:3px solid #4f3471;background:#ffe14a;box-shadow:0 4px 0 #4f3471;cursor:pointer;font:900 14px/1 Nunito,"Arial Black",system-ui,sans-serif;color:#2a1250;text-transform:uppercase}
+.reels-choice button:active{transform:translateY(3px);box-shadow:0 1px 0 #4f3471}
+.reels-choice i{display:block;width:56px;height:56px;background:url(./assets/reel.webp?v=${__BUILD__}) 0 0/400% 600% no-repeat}
+.reels.gold .reels-frame{animation:reel-gold 1.2s ease-out;box-shadow:0 0 0 6px #ffd23a,0 0 40px 12px #ffd23a}
+@keyframes reel-gold{0%,30%,60%{filter:brightness(1.6) saturate(1.4)}15%,45%,100%{filter:none}}
 .reel-symbol span.recount{animation:reel-recount .5s ease-out;color:#ffe14a}
 @keyframes reel-recount{0%{transform:scale(1.8) rotate(-8deg)}60%{transform:scale(.9)}100%{transform:none}}
 .reel-symbol{position:absolute;inset-inline:0;height:${PITCH}%;display:grid;

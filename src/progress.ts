@@ -26,6 +26,10 @@ export interface ProgressData extends Record<string, unknown> {
   trail: string;
   /** Дата последнего сундука дня, YYYY-MM-DD. */
   chest: string;
+  xp: number;
+  quest: { date: string; id: string; have: number; done: boolean; claimed: boolean };
+  streak: number;
+  wins: number;
   /** Громкость из настроек, 0..1. */
   sfxVol: number;
   musicVol: number;
@@ -37,8 +41,10 @@ export interface ProgressData extends Record<string, unknown> {
   tutorial: boolean;
   /** Энциклопедия: какие существа и свойства уже выпадали на барабане (id из words.ts). */
   seen: string[];
-  /** Выбранная карта: 'hills' | 'pyramid'. */
+  /** Выбранная карта: 'hills' | 'pyramid' | 'winter'. */
   map: string;
+  /** Доступ к «Пирамиде» у тех, кто выбрал её до появления условий открытия. */
+  legacyPyramid: boolean;
   /** Очки для таблицы рекордов: сумма монет за все раунды (без удвоения за ролик). Только растут. */
   score: number;
 }
@@ -47,6 +53,7 @@ export interface ProgressData extends Record<string, unknown> {
 export const progress = new Save<ProgressData>('disaster-reels-v1', {
   coins: 0, owned: ['rookie'], skin: 'rookie', muted: false, best: {}, runs: 0,
   unlocked: 1, upgrades: {}, pets: ['none'], pet: 'none', trails: ['none'], trail: 'none', chest: '', sfxVol: 1, musicVol: 1, difficulty: 'normal', adViews: {}, tutorial: false, seen: [], map: 'hills', score: 0,
+  xp: 0, quest: { date: '', id: '', have: 0, done: false, claimed: false }, streak: 0, wins: 0, legacyPyramid: false,
 });
 
 /**

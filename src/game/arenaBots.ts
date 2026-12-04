@@ -126,10 +126,10 @@ class ArenaBot {
   }
 
   /** Сменить ник над головой: перерисовать текстуру таблички. */
-  setNick(nick: string): void {
+  setNick(nick: string, level = 0): void {
     const m = this.tag.material as THREE.SpriteMaterial;
     const old = m.map;
-    m.map = nameTexture(nick);
+    m.map = nameTexture(nick, level);
     m.needsUpdate = true;
     old?.dispose();
   }
@@ -322,6 +322,9 @@ export class ArenaBots {
     for (let i = 0; i < count; i++) this.list.push(new ArenaBot(scene, physics, i, makeNick(), h));
   }
 
+  /** Уровень игрока: соперникам даём уровни вокруг него, чтобы выглядели как живые ровесники. */
+  playerLevel = 1;
+
   reset(spawns: [number, number][]): void {
     // каждый раунд — новые неповторяющиеся ники
     const used = new Set<string>();
@@ -329,7 +332,7 @@ export class ArenaBots {
       let n = makeNick();
       for (let k = 0; k < 10 && used.has(n); k++) n = makeNick();
       used.add(n);
-      b.setNick(n);
+      b.setNick(n, Math.max(1, this.playerLevel + Math.round((Math.random() * 2 - 1) * 3)));
       b.reset(...spawns[i % spawns.length]);
     });
   }
@@ -398,23 +401,35 @@ export class ArenaBots {
 }
 
 /** Ник над головой: спрайт всегда смотрит в камеру. */
-function nameTag(nick: string): THREE.Sprite {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTexture(nick), depthTest: false, transparent: true }));
+export function nameTag(nick: string, level = 0): THREE.Sprite {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTexture(nick, level), depthTest: false, transparent: true }));
   s.scale.set(2.4, 0.6, 1);
   s.position.y = 3.8;   // выше шляпы волшебника и банана
   s.renderOrder = 10;
   return s;
 }
 
-function nameTexture(nick: string): THREE.CanvasTexture {
+/** Табличка: слева светящийся значок уровня (звезда-кружок с числом), справа ник. level 0 — без значка. */
+export function nameTexture(nick: string, level = 0): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 64;
   const g = c.getContext('2d')!;
-  const fs = Math.min(34, 34 * 236 / Math.max(1, (g.font = 'bold 34px Arial, sans-serif', g.measureText(nick).width)));
+  const badge = level > 0 ? 58 : 0, room = 236 - badge, cx = badge + (256 - badge) / 2;
+  if (badge) {
+    // свечение и кружок уровня: чем выше уровень, тем «теплее» цвет
+    const col = level >= 20 ? '#ff5ad2' : level >= 10 ? '#ffb02a' : level >= 5 ? '#7dff6a' : '#7cc4ff';
+    g.shadowColor = col; g.shadowBlur = 12;
+    g.fillStyle = col; g.beginPath(); g.arc(30, 32, 23, 0, Math.PI * 2); g.fill();
+    g.shadowBlur = 0;
+    g.lineWidth = 4; g.strokeStyle = '#2a1250'; g.stroke();
+    g.fillStyle = '#2a1250'; g.font = `900 ${level >= 100 ? 20 : 26}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(level), 30, 34);
+  }
+  const fs = Math.min(34, 34 * room / Math.max(1, (g.font = 'bold 34px Arial, sans-serif', g.measureText(nick).width)));
   g.font = `bold ${fs}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineJoin = 'round'; g.miterLimit = 2;
-  g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.65)'; g.strokeText(nick, 128, 34);
-  g.fillStyle = '#ffffff'; g.fillText(nick, 128, 34);
+  g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.65)'; g.strokeText(nick, cx, 34);
+  g.fillStyle = '#ffffff'; g.fillText(nick, cx, 34);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

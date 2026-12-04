@@ -18,6 +18,10 @@ export class RoundUi {
   private sub: HTMLDivElement;
   private bannerT = 0;
   private card: HTMLDivElement;
+  private coinPill: HTMLDivElement;
+  private coinVal: HTMLSpanElement;
+  private powerPill: HTMLDivElement;
+  private powerKey = '';
   private cardT = 0;
   onRetry?: () => void;
 
@@ -33,6 +37,11 @@ export class RoundUi {
     this.hearts = el('rui-hearts', parent);
     this.banner = el('rui-banner', parent);
     this.card = el('rui-newcard', parent);
+    this.coinPill = el('rui-coins', parent);
+    this.coinPill.appendChild(document.createElement('i'));
+    this.coinVal = this.coinPill.appendChild(document.createElement('span'));
+    this.coinVal.textContent = '0';
+    this.powerPill = el('rui-power', parent);
     this.panel = el('rui-panel', parent);
     const card = el('rui-card', this.panel);
     this.title = el('rui-title', card);
@@ -75,11 +84,29 @@ export class RoundUi {
     this.bannerT = 2.2;
   }
 
+  /** Счётчик монеток, собранных на арене за раунд. */
+  setCoins(n: number): void {
+    this.coinVal.textContent = String(n);
+    this.coinPill.classList.remove('bump'); void this.coinPill.offsetWidth; this.coinPill.classList.add('bump');
+  }
+
+  /** Действующий бонус: название и секунды до конца; null — спрятать. */
+  setPower(p: { text: string; color: string; left: number } | null): void {
+    const key = p ? `${p.text}|${Math.ceil(p.left)}` : '';
+    if (key === this.powerKey) return;
+    this.powerKey = key;
+    this.powerPill.classList.toggle('show', !!p);
+    if (!p) return;
+    this.powerPill.style.setProperty('--pc', p.color);
+    this.powerPill.textContent = `${p.text} ${Math.ceil(p.left)}`;
+  }
+
   /** «Новая карточка!» — открыл существо или свойство для энциклопедии. pos — позиция значка в атласе барабана. */
   newCard(title: string, name: string, pos: string): void {
     this.card.replaceChildren();
     const ic = this.card.appendChild(document.createElement('i'));
     ic.style.backgroundPosition = pos;
+    ic.style.display = pos ? '' : 'none';
     const t = this.card.appendChild(document.createElement('span'));
     const b = t.appendChild(document.createElement('b'));
     b.textContent = title;
@@ -100,7 +127,8 @@ export class RoundUi {
 
   /** Таймер и сердечки прячем под меню, надпись волны гасим сразу. */
   setHud(visible: boolean): void {
-    this.timer.style.display = this.hearts.style.display = visible ? '' : 'none';
+    this.timer.style.display = this.hearts.style.display = this.coinPill.style.display = visible ? '' : 'none';
+    if (!visible) this.powerPill.classList.remove('show');
     if (!visible) { this.bannerT = 0; this.banner.classList.remove('show'); this.cardT = 0; this.card.classList.remove('show'); }
   }
 
@@ -137,6 +165,14 @@ function injectCss(): void {
   const s = document.createElement('style');
   s.textContent = `
 :root{--u:min(1vw,1vh,8px)}
+.rui-coins{position:absolute;left:calc(env(safe-area-inset-left) + 16px);top:calc(env(safe-area-inset-top) + 62px);display:flex;align-items:center;gap:6px;
+  padding:3px 12px 3px 4px;border-radius:999px;background:rgba(42,18,80,.78);color:#ffe14a;font:900 20px/1 Nunito,"Arial Black",system-ui,sans-serif;z-index:5}
+.rui-coins i{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff3a8,#ffc83d 45%,#d98a00);border:2px solid #8a5a00}
+.rui-coins.bump{animation:rui-bump .3s ease-out}
+@keyframes rui-bump{40%{transform:scale(1.25)}}
+.rui-power{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 128px);transform:translateX(-50%) scale(.7);opacity:0;padding:5px 14px;border-radius:999px;
+  background:var(--pc,#fff);color:#2a1250;border:3px solid #4f3471;font:900 15px/1 Nunito,"Arial Black",system-ui,sans-serif;transition:.2s;pointer-events:none;z-index:5}
+.rui-power.show{opacity:1;transform:translateX(-50%) scale(1)}
 .rui-newcard{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 76px);display:flex;align-items:center;gap:10px;padding:6px 16px 6px 8px;
   border-radius:999px;background:#fff;border:3px solid #4f3471;box-shadow:0 4px 0 #4f3471;color:#2a1250;font:900 15px/1.1 Nunito,"Arial Black",system-ui,sans-serif;
   transform:translate(-50%,-30px) scale(.6);opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.3,1.6,.5,1),opacity .25s;z-index:6}

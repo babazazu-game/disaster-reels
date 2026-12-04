@@ -3,6 +3,7 @@ import { sfx } from '../engine/sfx.ts';
 import { addUiImage, coinBadge, uiIcon } from './characters.ts';
 import { charById } from './roster.ts';
 import { rewardedAvailable } from '../ads.ts';
+import { MAPS, MAP_IDS, type MapId } from './maps.ts';
 // В DOM размеры — CSS-пиксели: fontPx/tapSize из yg-core умножают на плотность экрана (они для canvas),
 // на телефоне с DPR 3 кнопки и шрифт раздувались втрое (заказчик: «пауза громадная, текст не вмещается»).
 
@@ -48,6 +49,8 @@ const ICONS = {
   check: '<path d="m5 12 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
   hills: '<path fill="#9fe36a" d="M1 20 8 9l4 5 3-4 8 10Z"/><path fill="#fff" d="m8 9 2 3H6Z"/>',
   pyramid: '<path fill="#ffd77a" d="M12 4 22 20H2Z"/><path d="M5.5 15h13M8 11h8" stroke="#c99e58" stroke-width="1.6"/>',
+  winter: '<path fill="#a9eaff" d="m1 20 9-15 5 8 3-4 5 11Z"/><path fill="#fff" d="m10 5 4.4 7L11 11l-2 2-2.7-1.8ZM18 9l2.7 4.3-4.6-1.8Z"/>',
+  lock: '<path d="M7 11V7a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="4" y="10" width="16" height="12" rx="3" fill="currentColor"/><circle cx="12" cy="16" r="1.7" fill="#242d58"/>',
   trophy: '<path fill="#ffd23a" d="M7 3h10v6a5 5 0 0 1-10 0Z"/><path d="M7 5H4.5a3 3 0 0 0 3 4.5M17 5h2.5a3 3 0 0 1-3 4.5" fill="none" stroke="#ffd23a" stroke-width="2"/><path fill="#ffd23a" d="M10.5 13.5h3v3.5h-3zM7.5 18h9l.8 3H6.7Z"/><path d="M10 6.5h4" stroke="#fff6c2" stroke-width="1.6" stroke-linecap="round"/>',
   book: '<path fill="currentColor" d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v16H6.5a1.5 1.5 0 0 0 0 3H20v1H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M12 6.5v3m0 2.6v.4" stroke="#1580e8" stroke-width="2.4" stroke-linecap="round"/>',
 };
@@ -63,10 +66,11 @@ export class Menu {
   onEncyclopedia?: () => void;
   onLeaderboard?: () => void;
   private boardButton!: HTMLButtonElement;
-  onMap?: (m: 'hills' | 'pyramid') => void;
-  private map: 'hills' | 'pyramid' = 'hills';
-  private mapButton!: HTMLButtonElement;
-  private mapTip!: HTMLSpanElement;
+  onMap?: (m: MapId) => void;
+  private map: MapId = 'hills';
+  private readonly mapButton: HTMLButtonElement;
+  private readonly mapChoices: HTMLDivElement;
+  private readonly mapCards = new Map<MapId, { button: HTMLButtonElement; requirement: HTMLSpanElement; lock: SVGSVGElement }>();
   onDouble?: () => Promise<boolean>;
   onRevive?: () => Promise<boolean>;
 
@@ -135,14 +139,42 @@ export class Menu {
     const tools = element('div', main, 'mnu-tools');
     this.charactersButton = button(tools, 'mnu-blue mnu-characters', '', () => this.onCharacters?.());
     this.charactersButton.setAttribute('aria-label', L('Персонажи', 'Characters'));
-    // выбор карты (просьба заказчика: «рядом с персонажами»): нажатие — следующая карта, арена за меню сразу меняется
+    // Три карты в отдельном ряду по кнопке: список помещается и в коротком альбомном меню.
     this.mapButton = button(tools, 'mnu-blue mnu-characters mnu-map', '', () => {
-      this.setMap(this.map === 'hills' ? 'pyramid' : 'hills', true);
-      this.onMap?.(this.map);
+      const open = this.mapChoices.hidden;
+      this.showMapChoices(open);
+      if (open) this.mapCards.get(this.map)?.button.focus({ preventScroll: true });
     });
-    this.mapTip = element('span', tools, 'mnu-map-tip');
-    this.mapTip.setAttribute('aria-live', 'polite');
-    this.setMap('hills');
+    this.mapChoices = element('div', tools, 'mnu-map-choices');
+    this.mapChoices.id = 'mnu-map-choices';
+    this.mapChoices.setAttribute('role', 'group');
+    this.mapChoices.setAttribute('aria-label', L('Карты', 'Maps'));
+    this.mapButton.setAttribute('aria-controls', this.mapChoices.id);
+    for (const id of MAP_IDS) {
+      const card = button(this.mapChoices, 'mnu-blue mnu-map-card', '', () => {
+        if (card.getAttribute('aria-disabled') === 'true') {
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            for (const anim of card.getAnimations()) anim.cancel();
+            card.animate([{ rotate: '0deg' }, { rotate: '-6deg' }, { rotate: '6deg' }, { rotate: '0deg' }], 240);
+          }
+          return;
+        }
+        this.showMapChoices(false);
+        this.onMap?.(id);
+        this.mapButton.focus({ preventScroll: true });
+      });
+      const preview = element('span', card, 'mnu-map-preview');
+      const lock = icon('lock');
+      lock.classList.add('mnu-map-lock');
+      preview.append(icon(id), lock);
+      const { name: [ru, en], requirement: [needRu, needEn] } = MAPS[id];
+      element('span', card, 'mnu-map-name').textContent = L(ru, en);
+      const requirement = element('span', card, 'mnu-map-requirement');
+      requirement.textContent = L(needRu, needEn);
+      this.mapCards.set(id, { button: card, requirement, lock });
+    }
+    this.setMap('hills', ['hills']);
+    this.showMapChoices(false);
     // «Энциклопедия хаоса»: всё, что выпадало на барабане
     const book = button(tools, 'mnu-blue mnu-characters mnu-book', '', () => this.onEncyclopedia?.());
     book.append(icon('book'));
@@ -209,6 +241,7 @@ export class Menu {
   }
 
   showMain(d: Difficulty, muted: boolean, coins: number, skin: string): void {
+    this.showMapChoices(false);
     this.select(d);
     this.setMuted(muted);
     this.show('main', this.L('Крути хаос!', 'Spin the Chaos!'));
@@ -359,23 +392,28 @@ export class Menu {
     for (const mode of DIFFICULTIES) this.modes[mode].setAttribute('aria-pressed', String(mode === difficulty));
   }
 
-  /** Карта на кнопке; tip — показать подпись с названием на пару секунд. */
   /** Кнопка рекордов — только там, где площадка даёт таблицу (Playgama 2.4). */
   setLeaderboard(on: boolean): void { this.boardButton.hidden = !on; }
 
-  setMap(m: 'hills' | 'pyramid', tip = false): void {
+  setMap(m: MapId, open: readonly MapId[]): void {
     this.map = m;
-    const name = m === 'hills' ? this.L('Холмы', 'Hills') : this.L('Пирамида', 'Pyramid');
+    const [ru, en] = MAPS[m].name;
+    const name = this.L(ru, en);
     this.mapButton.replaceChildren(icon(m));
-    this.mapButton.setAttribute('aria-label', this.L(`Карта: ${name}. Сменить`, `Map: ${name}. Change`));
-    this.mapTip.textContent = this.L(`Карта: ${name}`, `Map: ${name}`);
-    if (tip) {
-      this.mapTip.classList.remove('show'); void this.mapTip.offsetWidth; this.mapTip.classList.add('show');
-      window.clearTimeout(this.mapTipTimer);
-      this.mapTipTimer = window.setTimeout(() => this.mapTip.classList.remove('show'), 1800);
+    this.mapButton.setAttribute('aria-label', this.L(`Карты. Выбрано: ${name}`, `Maps. Selected: ${name}`));
+    for (const [id, card] of this.mapCards) {
+      const locked = !open.includes(id);
+      card.button.setAttribute('aria-pressed', String(id === m));
+      card.button.setAttribute('aria-disabled', String(locked));
+      card.requirement.hidden = !locked;
+      card.lock.style.display = locked ? '' : 'none';
     }
   }
-  private mapTipTimer = 0;
+
+  private showMapChoices(open: boolean): void {
+    this.mapChoices.hidden = !open;
+    this.mapButton.setAttribute('aria-expanded', String(open));
+  }
 
   private soundButton(parent: HTMLElement): void {
     const sound = button(parent, 'mnu-sound', '', () => {
@@ -691,10 +729,18 @@ function injectCss(): void {
 /* 5 круглых кнопок в ряд: на узком вертикальном телефоне ужимаем, чтобы последняя не уходила за край */
 @media (orientation:portrait) { .mnu-tools { gap:min(clamp(12px,calc(2.6 * var(--u)),22px),2.6vw); }
   .mnu-tools > .mnu-characters,.mnu-tools > .mnu-sound { width:min(clamp(var(--tap),calc(9 * var(--u)),74px),15.5vw); height:min(clamp(var(--tap),calc(9 * var(--u)),74px),15.5vw); } }
-.mnu-map-tip { position:absolute; left:50%; bottom:calc(100% + 8px); translate:-50% 0; padding:.25em .8em; border-radius:999px; white-space:nowrap;
-  background:#2a1250; color:#fff; -webkit-text-stroke:0; text-shadow:none; font-size:clamp(14px,calc(2.6 * var(--u)),20px);
-  opacity:0; transition:opacity .2s; pointer-events:none; }
-.mnu-map-tip.show { opacity:1; }
+.mnu-map-choices { position:absolute; z-index:2; left:50%; bottom:calc(100% + 10px); translate:-50% 0;
+  width:min(65em,calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 32px),360px);
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; padding:7px 7px 11px;
+  border:2px solid #534784; border-radius:17px; background:#261944; }
+.mnu-map-card { flex-direction:column; min-width:0; padding:5px 2px; gap:2px; min-height:70px; border-radius:12px;
+  font-size:clamp(13px,calc(2.6 * var(--u)),19px); -webkit-text-stroke:0; }
+.mnu-map-card[aria-pressed="true"] { border-color:#ffe888; }
+.mnu-map-card[aria-disabled="true"] { --light:#655788; --dark:#40335f; --base:#2a2246; }
+.mnu-map-preview { position:relative; display:block; height:23px; }
+.mnu-map-preview svg { height:23px; width:28px; }
+.mnu-map-preview .mnu-map-lock { position:absolute; right:-9px; bottom:-1px; height:15px; width:15px; color:#ffe28c; }
+.mnu-map-requirement { font-size:13px; color:#ffe6a3; }
 .mnu-board svg { width:66%; }
 .mnu-board[hidden] { display:none; }
 .mnu-book svg { width:58%; height:auto; color:#fff; filter:drop-shadow(0 2px 0 #14204a); }

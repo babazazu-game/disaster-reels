@@ -29,6 +29,7 @@ import { SKINS } from './game/skins.ts';
 import { loadChar, type CharModel } from './engine/charModel.ts';
 import { ROSTER, charById, roundCoins } from './game/roster.ts';
 import { Particles } from './engine/particles.ts';
+import { Pickups, POWERS, type PowerId } from './game/pickups.ts';
 import { Surface, Hail, Lava, Flames, boltTexture, Cell, GROUND_Y } from './game/chaos.ts';
 import { Reels, reelIconPos, type ReelResult } from './game/reels.ts';
 import { Tutorial } from './game/tutorial.ts';
@@ -37,12 +38,15 @@ import { Leaderboard, demoRows } from './game/leaderboard.ts';
 import { Creatures } from './game/creatures.ts';
 import { agree, phrase, ADJ_IDS, NOUN_IDS, ADJS, NOUNS, type AdjId, type NounId } from './game/words.ts';
 import { RoundUi } from './game/roundUi.ts';
-import { ArenaBots, type Spot } from './game/arenaBots.ts';
+import { ArenaBots, nameTag, nameTexture, type Spot } from './game/arenaBots.ts';
 import { L } from './i18n.ts';
 import { Menu } from './game/menu.ts';
 import { Characters } from './game/characters.ts';
 import { interstitialBetweenLevels, watchRewarded } from './ads.ts';
 import { progress } from './progress.ts';
+import { today, levelOf, xpForRound, questFor, questStateFor, questTrack, questProgress, chestState, openChest, type QuestState } from './game/meta.ts';
+import { MAP_IDS, unlockedMaps, type MapId } from './game/maps.ts';
+import { MetaUi } from './game/metaUi.ts';
 
 export interface Game {
   renderer: THREE.WebGLRenderer;
@@ -83,16 +87,17 @@ const ROUND = 60;
  * остаются). Финал — лава ступенями под метеоритным дождём. Первый барабан — до пяти.
  */
 const INTRO = 0.8;                  // реальных секунд до первого барабана («Выживи 60 секунд!»)
-const REELS_AT = [0, 15, 30];       // по игровому времени
+const REELS_AT = [0, 10, 25, 45];   // по игровому времени (заказчик 04.12: чаще, без пустой середины)
 /**
  * Финал: лава поднимается СТУПЕНЯМИ (земля → выше ящиков и плит → выше второго холма),
  * безопасных мест всё меньше, и всё время — метеоритный дождь, половина в игрока.
  * Раньше было «залез на ящик и стой» — заказчику скучно и легко.
  */
 const LAVA_STEPS: { at: number; top: number; sec: number; ru: string; en: string }[] = [
-  { at: 44, top: 0.45, sec: 5, ru: 'ЛАВА ПОДНИМАЕТСЯ!', en: 'LAVA IS RISING!' },
-  { at: 50, top: 1.5, sec: 4, ru: 'ЛАВА ВЫШЕ!', en: 'LAVA RISES HIGHER!' },
-  { at: 55, top: 2.5, sec: 4, ru: 'НА САМЫЙ ВЕРХ!', en: 'GET TO THE TOP!' },
+  // предупреждение на 50-й (за 3 с до первой ступени), финал короче и злее (заказчик 04.12)
+  { at: 53, top: 0.45, sec: 2.5, ru: 'ЛАВА ПОДНИМАЕТСЯ!', en: 'LAVA IS RISING!' },
+  { at: 55.5, top: 1.5, sec: 2, ru: 'ЛАВА ВЫШЕ!', en: 'LAVA RISES HIGHER!' },
+  { at: 57.5, top: 2.5, sec: 1.8, ru: 'НА САМЫЙ ВЕРХ!', en: 'GET TO THE TOP!' },
 ];
 const reelPlan = (i: number): Partial<ReelResult> =>
   // первый барабан — не больше пяти и без самых опасных (НЛО, торнадо, динозавр); дальше — любое из 3/5/7/10
@@ -131,10 +136,12 @@ const C = {
   // вторая карта «Пирамида» — пустыня: песок, песчаник, пальмы, кактусы (свои текстуры Codex, см. art/tex/gen.sh)
   sand: 0xe6c47c, sandRock: 0xc99a58, pyr: 0xe0b56e, pyrDark: 0xc7944f, ruin: 0xd6ad6c, adobe: 0xe8c58a,
   palmTrunk: 0xa87a4a, palm: 0x5bbf3c, cactus: 0x4fa64a, pot: 0xc8643c, potRim: 0xe08a52, cloth: 0x2f7fd8,
+  snow: 0xe8f6ff, ice: 0x76cce6, iceDark: 0x467eaa, pine: 0x21785f, beacon: 0xffac49,
 };
-/** Небо карт: холмы — голубое, пустыня — тёплая дымка у горизонта. */
-const SKY: Record<'hills' | 'pyramid', [number, number]> = { hills: [0x2f86f0, 0xdcecff], pyramid: [0x3f8fe0, 0xffe0ad] };
-export type MapId = 'hills' | 'pyramid';
+const SKY: Record<MapId, [number, number]> = {
+  hills: [0x2f86f0, 0xdcecff], pyramid: [0x3f8fe0, 0xffe0ad], winter: [0x559ade, 0xf4fbff],
+};
+export type { MapId } from './game/maps.ts';
 
 export function createScene(parent: HTMLElement): Game {
   const world = createWorld(parent, { ...CLASSIC, cloudSea: true });
@@ -148,7 +155,7 @@ export function createScene(parent: HTMLElement): Game {
   });
 
   /* ───────────────────────────── АРЕНА ───────────────────────────── */
-  // постоянная часть — остров и заборчик. Два вида (трава / песок) склеены заранее, показываем тот, что у карты.
+  // Постоянная часть — остров и заборчик. Декорации склеены заранее, показываем только текущую карту.
   // Физика у них общая: плита земли и невидимые стенки забора одинаковые.
   physics.add({ box: new THREE.Box3(new THREE.Vector3(-HALF, -2, -HALF), new THREE.Vector3(HALF, 0, HALF)) });
   {
@@ -159,7 +166,8 @@ export function createScene(parent: HTMLElement): Game {
       physics.add({ box: new THREE.Box3(lo, hi), kind: 'fence' });
     }
   }
-  const island = (desert: boolean): THREE.Group => {
+  const island = (id: MapId): THREE.Group => {
+    const desert = id === 'pyramid', winter = id === 'winter';
     const g = new THREE.Group();
     scene.add(g);
     const ms: THREE.Mesh[] = [];
@@ -169,17 +177,25 @@ export function createScene(parent: HTMLElement): Game {
       g.add(m);
       ms.push(m);
     };
-    // остров «висит в небе»: сверху трава (песок), под ней земля (песчаник), внизу камни
-    deco(HALF * 2, 2, HALF * 2, 0, -2, 0, desert ? C.sand : C.grass);
-    deco(HALF * 2 - 1, 5, HALF * 2 - 1, 0, -7, 0, desert ? C.sandRock : C.dirt);
-    deco(HALF * 2 - 8, 4, HALF * 2 - 8, 0, -11, 0, desert ? C.sandRock : C.dirt);
+    const crust = winter ? C.iceDark : desert ? C.sandRock : C.dirt;
+    const top = winter ? 0.65 : 2;
+    deco(HALF * 2, top, HALF * 2, 0, -top, 0, winter ? C.snow : desert ? C.sand : C.grass);
+    if (winter) deco(HALF * 2, 2 - top, HALF * 2, 0, -2, 0, C.ice);
+    deco(HALF * 2 - 1, 5, HALF * 2 - 1, 0, -7, 0, crust);
+    deco(HALF * 2 - 8, 4, HALF * 2 - 8, 0, -11, 0, crust);
     deco(HALF - 4, 4, HALF - 4, 2, -15, -1, C.stoneDark);
     // низкий заборчик по краю: случайно не выбежишь, а перепрыгнуть можно — тогда упал и проиграл (решение заказчика).
     // В пустыне вместо деревянного — низкая глиняная стенка со столбиками-тумбами
     const E = HALF - 0.35, len = HALF * 2 - 0.7;
     for (const side of [0, 1, 2, 3]) {
       const alongX = side < 2, c = side % 2 ? -E : E;
-      if (desert) {
+      if (winter) {
+        deco(alongX ? len : 0.52, 0.45, alongX ? 0.52 : len, alongX ? 0 : c, 0, alongX ? c : 0, C.ice);
+        for (let k = -HALF + 1; k <= HALF - 1; k += 3) {
+          deco(0.65, 0.9, 0.65, alongX ? k : c, 0, alongX ? c : k, C.ice);
+          deco(0.53, 0.13, 0.53, alongX ? k : c, 0.9, alongX ? c : k, C.snow);
+        }
+      } else if (desert) {
         deco(alongX ? len : 0.4, 0.6, alongX ? 0.4 : len, alongX ? 0 : c, 0, alongX ? c : 0, C.adobe);
         for (let k = -HALF + 1; k <= HALF - 1; k += 6) {
           deco(0.7, 1.05, 0.7, alongX ? k : c, 0, alongX ? c : k, C.sandRock);
@@ -191,7 +207,27 @@ export function createScene(parent: HTMLElement): Game {
         for (let k = -HALF + 1; k <= HALF - 1; k += 3) deco(0.3, 1.1, 0.3, alongX ? k : c, 0, alongX ? c : k, C.post);
       }
     }
-    if (desert) {
+    if (winter) {
+      // Снег на дальних склонах и ёлки на островках читаются силуэтами сквозь облака.
+      for (const [x, z, w, y] of [[-86, -100, 36, -15], [52, -95, 46, -19], [106, 22, 32, -14], [-100, 53, 40, -18]]) {
+        deco(w + 5, 4, w * 0.8 + 5, x, y - 4, z, C.iceDark);
+        for (let i = 0; i < 5; i++) {
+          const width = w * (1 - i * 0.18);
+          deco(width, w * 0.15, width * 0.8, x + i * 1.3, y + i * w * 0.15, z, i < 2 ? C.iceDark : i === 2 ? C.ice : C.snow);
+        }
+      }
+      for (const [x, z] of [[-54, 68], [58, 72], [-66, -45]]) {
+        deco(14, 3, 12, x, -6, z, C.iceDark);
+        deco(14, 0.6, 12, x, -3, z, C.snow);
+        for (const [dx, dz, scale] of [[-4, -2, 1], [0, 2, 1.4], [4, -2, 1.2]]) {
+          deco(0.6 * scale, scale, 0.6 * scale, x + dx, -2.4, z + dz, C.trunk);
+          for (let i = 0; i < 3; i++) {
+            const w = (3.5 - i) * scale;
+            deco(w, scale, w, x + dx, -2.4 + (i + 1) * scale, z + dz, i === 2 ? C.snow : C.pine);
+          }
+        }
+      }
+    } else if (desert) {
       // окружение пустыни: вдали из облаков встают большие пирамиды и песчаные островки с пальмами (только картинка)
       const far: [number, number, number, number][] = [[-95, -120, 34, 0.55], [70, -135, 46, 0.2], [150, -40, 30, -0.3], [-150, 30, 38, 0.9]];
       for (const [x, z, w, y0] of far) {
@@ -208,23 +244,29 @@ export function createScene(parent: HTMLElement): Game {
     mergeStatic(g, ms, true);
     return g;
   };
-  const islands = { hills: island(false), pyramid: island(true) };
+  const islands = { hills: island('hills'), pyramid: island('pyramid'), winter: island('winter') };
 
   // расстановка — новая каждый раунд (просьба заказчика): холмы, плита и башня поворачиваются/зеркалятся,
   // ящики и деревья встают на случайные свободные места
-  let map: MapId = progress.snapshot().map === 'pyramid' ? 'pyramid' : 'hills';
+  const openMaps = () => unlockedMaps(progress.snapshot());
+  const savedMap = progress.snapshot().map;
+  let map = openMaps().find((id) => id === savedMap) ?? 'hills';
   const layout = new THREE.Group();
   scene.add(layout);
   let layoutSolids: Solid[] = [];
-  /** Точки большого холма по возрастанию высоты (1, 2, 3 м) — для бота-тестера. */
+  /** Точки основной горы по возрастанию высоты — для бота-тестера. */
   let hill: [number, number][] = [];
   const buildLayout = () => {
     for (const s of layoutSolids) physics.remove(s);
     layoutSolids = [];
     for (const c of [...layout.children]) { (c as THREE.Mesh).geometry.dispose(); c.removeFromParent(); }
     const turns = Math.floor(Math.random() * 4), flip = Math.random() < 0.5;
+    // заказчик 04.12: «карта каждый раз разная, может даже неудобная» — ещё и сдвиг всего чертежа, случайное число
+    // укрытий, а иногда второго холма или плиты нет вовсе
+    const ox = (Math.random() * 2 - 1) * 2.5, oz = (Math.random() * 2 - 1) * 2.5;
+    const R = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
     const T = (x: number, z: number): [number, number] => {
-      let a = flip ? -x : x, b = z;
+      let a = flip ? -(x + ox) : x + ox, b = z + oz;
       for (let i = 0; i < turns; i++) [a, b] = [-b, a];
       return [a, b];
     };
@@ -248,11 +290,28 @@ export function createScene(parent: HTMLElement): Game {
       layout.add(m);
       parts.push(m);
     };
-    const desert = map === 'pyramid';
-    islands.hills.visible = !desert;
-    islands.pyramid.visible = desert;
+    const desert = map === 'pyramid', winter = map === 'winter';
+    for (const id of MAP_IDS) islands[id].visible = id === map;
     world.setSky(...SKY[map]);
-    if (map === 'pyramid') {
+    if (winter) {
+      // Лёд и снежная кромка — одна опора, чтобы боты целились в верх ступени.
+      for (let i = 0; i < 4; i++) {
+        const width = 17 - i * 4, depth = 16 - i * 4, x = -4 - i * 0.5;
+        put(width, 0.78, depth, x, i, -17, i % 2 ? C.iceDark : C.ice);
+        layoutSolids[layoutSolids.length - 1].box.max.y = i + 1;
+        put(width, 0.22, depth, x, i + 0.78, -17, C.snow, false);
+      }
+      hill = ([[-4, -10], [-4.5, -12], [-5, -14], [-5.5, -17]] as const).map(([x, z]) => T(x, z));
+      for (const side of [-1, 1]) {
+        put(7, 2, 1.6, side * 5.5, 0, 14, C.ice);
+        put(2, 2.7, 2.4, side * 8.4, 0, 14, C.iceDark);
+        for (const x of [3, 5.5, 8.4]) put(1.2, 0.35, 1.5, side * x, x === 8.4 ? 2.7 : 2, 14, C.snow, false);
+      }
+      put(4.4, 6, 4.4, 21, 0, -18, C.iceDark);
+      for (let i = 0; i < 5; i++) put(2, i + 1, 2, 21, 0, -7 - i * 2, i % 2 ? C.iceDark : C.ice);
+      put(1.55, 0.95, 1.55, 21, 6, -18, C.beacon, false);
+      put(1.95, 0.36, 1.95, 21, 6.95, -18, C.snow, false);
+    } else if (desert) {
       // ВТОРАЯ КАРТА «Пирамида» (Stage 9): ступенчатая пирамида 1→2→3→4 м — самое высокое место арены,
       // но на вершине тесно; две площадки 2 м с ступенькой, низкие стенки-укрытия посередине, башня с лесенкой
       put(16, 1, 16, 0, 0, -12, C.sand);
@@ -275,20 +334,24 @@ export function createScene(parent: HTMLElement): Game {
       put(10, 2, 9, -18, 0, -15, C.stone);
       put(5, 3, 5, -21, 0, -18, C.stone);
       hill = ([[-16, -9], [-18, -14], [-21, -18]] as const).map(([x, z]) => T(x, z));
-      // второй, низкий холм: плато 2 м со ступенькой
-      put(6, 2, 6, -6, 0, 20, C.stone);
-      put(2, 1, 2, -10, 0, 20, C.stoneDark);
-      // широкая плита 1 м — от лавы спасает, от котов нет
-      put(8, 1, 6, 14, 0, -2, C.stoneDark);
+      // второй, низкий холм: плато 2 м со ступенькой (бывает, что его нет)
+      if (Math.random() < 0.75) {
+        put(6, 2, 6, -6, 0, 20, C.stone);
+        put(2, 1, 2, -10, 0, 20, C.stoneDark);
+      }
+      // широкая плита 1 м — от лавы спасает, от котов нет (тоже не всегда)
+      if (Math.random() < 0.7) put(8, 1, 6, 14, 0, -2, C.stoneDark);
       // башня 6 м и лесенка из блоков по 1 м
       put(5, 6, 5, 20, 0, -20, C.stone);
       for (let i = 0; i < 5; i++) put(2, i + 1, 2, 8.5 + i * 2, 0, -19, C.stoneDark);
       put(0.3, 3, 0.3, 21.8, 6, -21.8, C.trunk, false);
       put(1.8, 1.1, 0.2, 22.8, 7.7, -21.8, C.flag, false);
     }
+    const iceSpots: [number, number][] = [];
     /** Свободно ли место радиуса r: не на постройке, с проходом 1,2 м, не у старта игрока. */
     const free = (x: number, z: number, r: number) => {
       if (Math.abs(x) > HALF - 3 - r || Math.abs(z) > HALF - 3 - r || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 4 + r) return false;
+      if (iceSpots.some(([a, b]) => Math.abs(x - a) < r + 3 && Math.abs(z - b) < r + 3)) return false;
       for (const s of layoutSolids) {
         const b = s.box, g = 1.2;
         if (x + r > b.min.x - g && x - r < b.max.x + g && z + r > b.min.z - g && z - r < b.max.z + g) return false;
@@ -302,11 +365,67 @@ export function createScene(parent: HTMLElement): Game {
       }
       return null;
     };
-    if (desert) {
+    if (winter) {
+      // Лёд размещаем до мелких укрытий, чтобы у пятен оставалось место даже на плотной карте.
+      const cell = HALF * 2 / surface.n;
+      for (let k = 0, count = R(3, 6); k < count; k++) {
+        const p = spot(5);
+        if (!p) break;
+        iceSpots.push(p);
+        for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, R(-1, 1)]]) {
+          surface.freezeAt(p[0] + dx * cell, p[1] + dz * cell);
+        }
+      }
+      surface.update(0);   // В меню мир стоит, но лёд должен быть виден и на предпросмотре карты.
+      const rawBlock = (sx: number, sy: number, sz: number, x: number, y: number, z: number, color: number, hard = true) =>
+        put(sx, sy, sz, x, y, z, color, hard, true);
+      for (let k = 0, count = R(4, 7); k < count; k++) {
+        // Резервируем ёлку вместе с сугробом. По прямой со ступени хватает одного прыжка до верхушки.
+        const p = spot(3.9);
+        if (!p) continue;
+        const angle = R(0, 3) * Math.PI / 2, dx = Math.cos(angle) * 2.3, dz = Math.sin(angle) * 2.3;
+        const x = p[0] + dx, z = p[1] + dz;
+        rawBlock(2, 0.95, 2, p[0] - dx, 0, p[1] - dz, C.snow);
+        rawBlock(0.66, 1.15, 0.66, x, 0, z, C.trunk);
+        for (let i = 0; i < 3; i++) {
+          const w = 3.2 - i * 0.55, y = 0.95 + i * 0.68;
+          rawBlock(w, 0.52, w, x, y, z, C.pine, false);
+          rawBlock(w * 0.91, 0.22, w * 0.91, x, y + 0.52, z, C.snow, false);
+        }
+        // Площадка совпадает со снежной макушкой. Нижние ветки пропускают игрока и ботов.
+        const r = 0.955;
+        layoutSolids.push(physics.add({ box: new THREE.Box3(new THREE.Vector3(x - r, 2.92, z - r), new THREE.Vector3(x + r, 3.05, z + r)), kind: 'leaf' }));
+      }
+      for (let k = 0, count = R(4, 8); k < count; k++) {
+        const p = spot(1.45);
+        if (!p) continue;
+        const [x, z] = p, h = R(6, 10) / 10;
+        rawBlock(2.65, h - 0.25, 2.3, x, 0, z, C.snow);
+        rawBlock(1.9, 0.25, 1.55, x - 0.12, h - 0.25, z, C.snow);
+      }
+      for (let k = 0, count = R(6, 11), crates = R(2, 4); k < count; k++) {
+        const p = spot(1.15);
+        if (!p) continue;
+        const [x, z] = p;
+        rawBlock(2, 2, 2, x, 0, z, k < crates ? C.crate : C.ice);
+        if (k < crates) rawBlock(1.93, 0.16, 1.93, x, 2, z, C.snow, false);
+      }
+      for (let k = 0, count = R(3, 6); k < count; k++) {
+        const p = spot(0.85);
+        if (!p) continue;
+        const [x, z] = p;
+        rawBlock(1.3, 0.68, 1.3, x, 0, z, C.snow);
+        rawBlock(0.97, 0.55, 0.97, x, 0.68, z, C.snow);
+        rawBlock(0.84, 0.13, 0.84, x, 1.13, z, C.flag, false);
+        rawBlock(0.7, 0.5, 0.7, x, 1.26, z, C.snow);
+        rawBlock(0.13, 0.12, 0.29, x, 1.47, z + 0.4, C.beacon, false);
+        for (const side of [-1, 1]) rawBlock(0.09, 0.09, 0.04, x + side * 0.17, 1.57, z + 0.35, C.stoneDark, false);
+      }
+    } else if (desert) {
       // ПУСТЫНЯ: вместо ящиков — обломки песчаника и колонны, амфоры; вместо деревьев — пальмы и кактусы, пара обелисков
       const groups: [number, number, number][][] = [
-        ...Array(3).fill([[0, 0, 0], [2, 0, 0], [1, 2, 0]]),
-        ...Array(3).fill([[0, 0, 0], [2, 0, 0]]),
+        ...Array(R(1, 5)).fill([[0, 0, 0], [2, 0, 0], [1, 2, 0]]),
+        ...Array(R(1, 5)).fill([[0, 0, 0], [2, 0, 0]]),
       ];
       for (const g of groups) {
         const p = spot(2.2);
@@ -315,7 +434,7 @@ export function createScene(parent: HTMLElement): Game {
         for (const [dx, y, dz] of g) put(2, 2, 2, p[0] + (along ? dx - 1 : dz), y, p[1] + (along ? dz : dx - 1), C.ruin, true, true);
       }
       // колонны: база, ствол (обломан на разной высоте), у целой — капитель
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0, nk = R(1, 4); k < nk; k++) {
         const p = spot(1.1);
         if (!p) continue;
         const h = k === 0 ? 3.2 : 1.4 + Math.random() * 0.8;
@@ -332,7 +451,7 @@ export function createScene(parent: HTMLElement): Game {
         put(0.7, 0.7, 0.7, p[0], 4.9, p[1], C.cloth, true, true);
       }
       // амфоры — невысокие, через них перепрыгнуть
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0, nk = R(2, 7); k < nk; k++) {
         const p = spot(0.7);
         if (!p) continue;
         put(0.9, 0.75, 0.9, p[0], 0, p[1], C.pot, true, true);
@@ -341,7 +460,7 @@ export function createScene(parent: HTMLElement): Game {
       }
       // пальмы: изогнутый ствол из колец, на макушке — веер длинных листьев (сквозь листья можно пройти)
       const rings = 4, LEAN = Array.from({ length: rings }, (_, i) => 0.08 + i * 0.07).reduce((u, v) => u + v, 0);
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0, nk = R(3, 6); k < nk; k++) {
         // место выбираем сразу вместе с блоком-ступенькой: с земли до листьев (4,1 м) не допрыгнуть, а с блока 2 м —
         // как раз (пальму без ступеньки не ставим)
         let p: [number, number] | null = null, a = 0, step: [number, number] | null = null;
@@ -380,7 +499,7 @@ export function createScene(parent: HTMLElement): Game {
         for (let i = 0; i < 3; i++) { const b = r0 + i * 2.1; put(0.36, 0.36, 0.36, x + Math.cos(b) * 0.45, top - 0.35, z + Math.sin(b) * 0.45, C.trunk, false, true); }
       }
       // кактусы: ствол и «руки», колючие — на них не залезть, но обойти и спрятаться можно
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0, nk = R(2, 7); k < nk; k++) {
         const p = spot(1);
         if (!p) continue;
         const h = 1.9 + Math.random() * 0.8, side = Math.random() < 0.5;
@@ -394,9 +513,9 @@ export function createScene(parent: HTMLElement): Game {
     } else {
       // ящики: «стенки» с ящиком наверху (на них сухо и при высокой лаве), пары и одиночные
       const groups: [number, number, number][][] = [
-        ...Array(4).fill([[0, 0, 0], [2, 0, 0], [1, 2, 0]]),
-        ...Array(4).fill([[0, 0, 0], [2, 0, 0]]),
-        ...Array(3).fill([[0, 0, 0]]),
+        ...Array(R(1, 6)).fill([[0, 0, 0], [2, 0, 0], [1, 2, 0]]),
+        ...Array(R(1, 6)).fill([[0, 0, 0], [2, 0, 0]]),
+        ...Array(R(0, 5)).fill([[0, 0, 0]]),
       ];
       for (const g of groups) {
         const p = spot(g.length > 1 ? 2.2 : 1.2);
@@ -406,7 +525,7 @@ export function createScene(parent: HTMLElement): Game {
       }
       // деревья: ствол твёрдый, крона тоже держит (заказчик: «забрался на дерево — должен остаться»).
       // Тип 'leaf': для существ и ботов крона не земля — под ней по-прежнему можно стоять; метеор и бомба бьют в верх кроны (impactAt)
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0, nk = R(2, 8); k < nk; k++) {
         const p = spot(1.6);
         if (!p) continue;
         put(1, 3, 1, p[0], 0, p[1], C.trunk, true, true);
@@ -451,6 +570,14 @@ export function createScene(parent: HTMLElement): Game {
   const player = new Avatar(SKINS[0].look);
   scene.add(player.root);
   const ctl = new Controller(player, (p, v, dt) => physics.move(p, v, dt));
+  // табличка над игроком: «ТЫ» и светящийся значок уровня (заказчик 04.12)
+  const meTag = nameTag(L('ТЫ', 'YOU'), 1);
+  meTag.scale.set(1.9, 0.48, 1);
+  player.root.add(meTag);
+  const setMyLevel = (lv: number) => {
+    const m = meTag.material as THREE.SpriteMaterial, old = m.map;
+    m.map = nameTexture(L('ТЫ', 'YOU'), lv); m.needsUpdate = true; old?.dispose();
+  };
   // лицом к −Z, спиной к камере: на старте видно арену, а не лицо персонажа
   ctl.setSpawn(new THREE.Vector3(SPAWN.x, 0.01, SPAWN.z), Math.PI);
   ctl.onJump = () => { sfx.play('jump', 0.08); puff(ctl.pos.x, ctl.pos.y, ctl.pos.z, 0.5, 0); };
@@ -459,6 +586,7 @@ export function createScene(parent: HTMLElement): Game {
 
   /* ───────────────────────────── ХАОС ────────────────────────────── */
   const fx = new Particles(scene);
+  const pickups = new Pickups(scene, fx);
   /**
    * Пыль от прыжков и приземлений — СВОЙ пул частиц (ещё 1 вызов отрисовки): иначе сотни облачков от прыгающих
    * слаймов вытесняли бы из общего пула взрывы и пар. Бюджет: у игрока всегда полностью; боты — ближе 24 м;
@@ -501,6 +629,55 @@ export function createScene(parent: HTMLElement): Game {
   ui.setLabels(L('ЕЩЁ РАЗ', 'AGAIN'));
   const reels = new Reels(parent, L('СТОП', 'STOP'));
   const menu = new Menu(parent, L);
+  /* ── мета: задание дня, сундук за вход, уровень (src/game/meta.ts, metaUi.ts) ── */
+  const meta = new MetaUi(parent, L);
+  setMyLevel(levelOf(progress.snapshot().xp ?? 0).level);
+  { const m = parent.querySelector<HTMLElement>('.mnu-main'); if (m) meta.mountQuest(m); const r = parent.querySelector<HTMLElement>('.mnu-result'); if (r) meta.mountLevelBar(r); }
+  const metaEvent = (type: string, data?: Record<string, unknown>) => {
+    const r = questTrack(qs, { type, ...(data ?? {}) } as Parameters<typeof questTrack>[1]);
+    if (r.state === qs) return;
+    qs = r.state;
+    if (type === 'round_end' || r.done || questFor(qs.date, openMaps(), qs.id).mode === 'daily') saveQuest();
+    if (r.done) { meta.toast(L('ЗАДАНИЕ ДНЯ ВЫПОЛНЕНО! Забери награду в меню', 'DAILY QUEST DONE! Claim it in the menu')); sfx.play('cheer', 0.03, 0.7); }
+  };
+  let qs: QuestState = questStateFor(today(), openMaps(), progress.snapshot().quest);
+  const saveQuest = () => { const { roundHave: _r, ...q } = qs; void _r; progress.patch({ quest: q }); };
+  const refreshMeta = () => {
+    const d = today();
+    if (qs.date !== d) { qs = questStateFor(d, openMaps(), progress.snapshot().quest); saveQuest(); }
+    const q = questFor(d, openMaps(), qs.id), pr = questProgress(qs);
+    meta.showQuest(L(q.ru, q.en).replace('{n}', String(q.n)), pr.have, pr.need, q.reward.coins, qs.done, qs.claimed);
+    const ch = chestState(progress.snapshot(), d);
+    meta.chestButton(ch.available, ch.day);
+  };
+  meta.onClaimQuest = () => {
+    if (!qs.done || qs.claimed) return;
+    const q = questFor(qs.date, openMaps(), qs.id), p = progress.snapshot();
+    qs = { ...qs, claimed: true };
+    progress.patch({ coins: p.coins + q.reward.coins, xp: (p.xp ?? 0) + q.reward.xp });
+    saveQuest();
+    sfx.play('tada', 0, 0.8);
+    meta.toast(L(`+${q.reward.coins} монет и +${q.reward.xp} опыта!`, `+${q.reward.coins} coins, +${q.reward.xp} XP!`));
+    menu.setCoins(progress.snapshot().coins);
+    setMyLevel(levelOf(progress.snapshot().xp ?? 0).level);
+    refreshMeta();
+  };
+  meta.onOpenChest = () => {
+    const p = progress.snapshot();
+    const { patch, reward } = openChest(p, today());
+    if (!reward.coins) return;
+    if (reward.skin) {
+      // 7-й день серии: бесплатный персонаж — самый дешёвый из ещё не открытых
+      const owned = p.owned.includes('rookie') ? p.owned : ['rookie', ...p.owned];
+      const c = ROSTER.filter((x) => x.price > 0 && !owned.includes(x.id)).sort((a, b) => a.price - b.price)[0];
+      if (c) patch.owned = [...p.owned, c.id];
+    }
+    progress.patch(patch);
+    sfx.play('tada', 0, 0.9);
+    meta.showChestPopup(reward);
+    menu.setCoins(progress.snapshot().coins);
+    refreshMeta();
+  };
   const chars = new Characters(parent, L);
   const enc = new Encyclopedia(parent, L);
   /* ── Таблица рекордов: очки = монеты за все раунды; id таблицы — как в playgama-bridge-config.json и в консоли Playgama ── */
@@ -533,11 +710,50 @@ export function createScene(parent: HTMLElement): Game {
     died: (x, y, z) => { fx.emit('poof', tmp.set(x, y + 1, z), 0.8); if (Math.hypot(ctl.pos.x - x, ctl.pos.z - z) < 18) sfx.play('respawn', 0.25, 0.5); },
     player: () => (state === 'play' ? ctl.pos : null),
   });
+  bots.playerLevel = levelOf(progress.snapshot().xp ?? 0).level;
+
 
   let t = 0, introT = 0, started = false, state: 'play' | 'dead' | 'win' = 'play', reelNo = 0, lavaStep = 0, burnT = 0, sparkT = 0, slipT = 0;
   let slowT = 0, shockT = 0;
   const reacted = new Map<string, number>();   // сколько раз за раунд сработала каждая реакция — для автотеста
   let lavaWarned = false, deathCause = '', hearts = HEARTS, hurtT = 0, hits = 0;
+  /** Монетки, собранные на арене за раунд, и бонусы: оставшиеся секунды действия. */
+  let arenaCoins = 0, powerT = 6, botsLeft = DUMMIES, lastStanding = false;
+  const pw: Record<PowerId, number> = { shield: 0, jump: 0, magnet: 0, freeze: 0 };
+  /** Рассыпать монетки: часть — на верхушки построек (надо забраться), часть — на землю в случайные места. */
+  const scatterCoins = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      if (spots.length && Math.random() < 0.55) {
+        const sp = spots[Math.floor(Math.random() * spots.length)];
+        const x = sp.x + (Math.random() * 2 - 1) * sp.sx * 0.8, z = sp.z + (Math.random() * 2 - 1) * sp.sz * 0.8;
+        pickups.addCoin(x, sp.h, z);
+      } else {
+        const x = (Math.random() * 2 - 1) * (HALF - 4), z = (Math.random() * 2 - 1) * (HALF - 4);
+        pickups.addCoin(x, heightAt(x, z), z);
+      }
+    }
+  };
+  const dropPower = () => {
+    for (let k = 0; k < 20; k++) {
+      const x = (Math.random() * 2 - 1) * (HALF - 5), z = (Math.random() * 2 - 1) * (HALF - 5);
+      if (Math.hypot(x - ctl.pos.x, z - ctl.pos.z) < 6) continue;   // не под ноги: за ним надо сбегать
+      pickups.dropPower(x, z, heightAt(x, z));
+      ui.announce(L('ПОДАРОК С НЕБА!', 'GIFT FROM THE SKY!'), '#7dff6a');
+      sfx.play('whoosh', 0.05, 0.7, 1.3);
+      return;
+    }
+  };
+  /** События для задания дня (подключается мета, см. ниже). */
+  const questEvent = metaEvent;
+  let dodges = 0;
+  const onCoin = (n: number) => { for (let i = 0; i < n; i++) questEvent('coin'); };
+  const onPower = (id: PowerId) => questEvent('powerup', { id });
+  const applyPower = (id: PowerId) => {
+    pw[id] = POWERS[id].sec;
+    if (id === 'jump') ctl.jumpMul = 1.45;
+    sfx.play('tada', 0.05, 0.6, 1.3);
+    ui.announce(L(POWERS[id].ru, POWERS[id].en) + '!', POWERS[id].css);
+  };
   let diff: Difficulty = 'normal';
   const D = () => DIFF[diff];
   const reelLog: string[] = [];   // итоги барабанов за раунд — для автопрогона
@@ -562,6 +778,7 @@ export function createScene(parent: HTMLElement): Game {
   const hurt = (cause: string, dx = 0, dz = 0) => {
     if (state !== 'play' || hurtT > 0) return;
     if (import.meta.env.DEV && (window as unknown as { __god?: boolean }).__god) return;
+    if (pw.shield > 0) { hurtT = 0.6; fx.emit('poof', tmp.copy(ctl.pos).setY(ctl.pos.y + 1.2), 1, [0x7cc4ff, 0xffffff]); sfx.play('boing', 0.05); return; }   // щит держит удар
     hearts--; hits++;
     ui.setHearts(hearts, D().hearts);
     if (hearts <= 0) { die(cause); return; }
@@ -628,6 +845,8 @@ export function createScene(parent: HTMLElement): Game {
       // взрыв слышно издалека, но тише с расстоянием; ледяной — хруст льда
       if (d < 40) sfx.play(ice ? 'freeze' : 'boom', 0.12, Math.min(1, 1.25 - d / 32) * Math.min(1.2, 0.5 + r * 0.15));
       if (state === 'play' && d < r && Math.abs(ctl.pos.y - y) < 2.6) hurt(causeOf(m), ctl.pos.x - x, ctl.pos.z - z);
+      // увернулся: упало совсем рядом, но мимо — счёт для задания дня и опыта
+      else if (state === 'play' && started && m.kind === 'meteor' && d < r + 2.5 && Math.abs(ctl.pos.y - y) < 2.6) { dodges++; questEvent('dodge'); ui.newCard(L('Увернулся!', 'Dodged!'), `+1 (${dodges})`, ''); }
       dummiesNear(x, y, z, r * 1.2, false, 1.8);
     },
     hitDummies: (x, y, z, r, infect) => (r > 0 ? dummiesNear(x, y, z, r, infect) : []),
@@ -672,11 +891,13 @@ export function createScene(parent: HTMLElement): Game {
   const restart = () => {
     reelLog.length = 0; hits = 0; lavaWarned = false; reacted.clear(); slowT = 0; shockT = 0;
     t = 0; introT = INTRO; started = false; reelNo = 0; lavaStep = 0; burnT = 0; slipT = 0; state = 'play';
+    arenaCoins = 0; powerT = 6; for (const k in pw) pw[k as PowerId] = 0; ctl.jumpMul = 1; pickups.reset(); ui.setPower(null); ui.setCoins(0); botsLeft = DUMMIES; lastStanding = false; dodges = 0;
     surface.reset(); creatures.reset(); lava.reset(); flames.clear(); bolts.clear(); hail.on = false;
     storm.reset(); storm.delay = D().storm;
     reels.hide();
     buildLayout();
     bots.reset(dummySpots);
+    scatterCoins(12);
     if (models.size) dressBots();   // каждый раунд — новые облики соперников
     hearts = D().hearts; hurtT = 0; ui.setHearts(hearts, hearts);
     creatures.level.runners = D().runners; creatures.level.speed = D().speed; creatures.level.chase = D().chase; creatures.level.roam = D().roam;
@@ -703,6 +924,7 @@ export function createScene(parent: HTMLElement): Game {
     ui.announce(L(`ВЫЖИВИ ${ROUND} СЕКУНД!`, `SURVIVE ${ROUND} SECONDS!`), '#fff');
     tutSpawn.copy(ctl.pos); tutJumped = false;
     revived = false; paidCoins = 0;
+    qs = { ...qs, roundHave: 0 };
     const pt = progress.snapshot();
     if (!pt.tutorial && pt.runs === 0) tutorial.start(); else tutorial.stop();
     tutorial.setVisible(true);
@@ -715,7 +937,9 @@ export function createScene(parent: HTMLElement): Game {
     menu.setPauseButton(false);
     ui.setHud(false);
     input.setVisible(false);
+    menu.setMap(map, openMaps());
     menu.showMain(diff, muted, progress.snapshot().coins, skin);
+    refreshMeta();
     tutorial.stop();
     core.gameplayStop();
     sfx.setDuck(false);
@@ -726,12 +950,18 @@ export function createScene(parent: HTMLElement): Game {
     const time = win ? ROUND : Math.floor(t), was = p.best[diff] ?? 0, newBest = time > was;
     // монеты начисляем сразу (а не по кнопке): закрыл вкладку на экране итога — заработанное не пропало.
     // После «ожить» доплачиваем только разницу, и забег считаем один раз.
-    const coins = Math.max(0, roundCoins(time, win, diff) - paidCoins);
+    const coins = Math.max(0, roundCoins(time, win, diff) + arenaCoins - paidCoins);
     paidCoins += coins;
     lastCoins = coins;
     if (!revived) roundsPlayed++;
     tutorial.stop();
     const score = (p.score ?? 0) + coins;
+    // опыт и победы (уровень над именем, открытие карт); после «ожить» опыт не начисляем второй раз
+    const gainedXp = revived ? 0 : xpForRound({ time, win, coins: arenaCoins, dodges, lastStanding });
+    const xp = (p.xp ?? 0) + gainedXp;
+    progress.patch({ xp, wins: (p.wins ?? 0) + (win ? 1 : 0) });
+    if (!revived) questEvent('round_end', { time, win, map, difficulty: diff });
+    setMyLevel(levelOf(xp).level); bots.playerLevel = levelOf(xp).level;
     progress.patch({ tutorial: true, runs: p.runs + (revived ? 0 : 1), best: newBest ? { ...p.best, [diff]: time } : p.best, coins: p.coins + coins, score });
     submitScore(score);   // после итога раунда — не чаще (Bridge: «после значимого результата»)
     menu.setPauseButton(false);
@@ -746,6 +976,7 @@ export function createScene(parent: HTMLElement): Game {
         time, round: ROUND, botsAlive: bots.alive + (win ? 1 : 0), botsTotal: DUMMIES + 1,   // «игроки», не «боты» (заказчик: пусть думают, что это люди)
         best: Math.max(was, time), newBest: newBest && was > 0, difficulty: diff, coins, total: progress.snapshot().coins,
         canRevive: !win && !revived && t < ROUND - 3, goal: nextGoal() });
+      meta.levelBar(progress.snapshot().xp ?? 0, gainedXp);
     }, 700);
   };
   /** Самый дешёвый ещё не купленный персонаж — цель на экране итога. */
@@ -821,21 +1052,25 @@ export function createScene(parent: HTMLElement): Game {
     chars.show(charState());
   };
   menu.onCharacters = () => { chars.show(charState()); };
-  menu.setMap(map);
-  menu.onMap = (m) => {
+  const selectMap = (m: MapId, save: boolean) => {
     if (m === map) return;
+    if (save) {
+      if (!openMaps().includes(m)) return;
+      const p = progress.snapshot();
+      progress.patch({ map: m, legacyPyramid: p.legacyPyramid || (p.map === 'pyramid' && (p.wins ?? 0) < 1) });
+    }
     map = m;
-    progress.patch({ map: m });
     restart();   // арена за меню сразу перестраивается — ребёнок видит новую карту
     showMain();
   };
+  menu.onMap = (m) => selectMap(m, true);
   menu.onEncyclopedia = () => { enc.show(progress.snapshot().seen ?? []); };
   menu.setLeaderboard(boardOn());
   core.onCapabilitiesChange(() => menu.setLeaderboard(boardOn()));
   menu.onLeaderboard = () => { board.show(); };
-  board.onClose = () => { board.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); };
-  enc.onClose = () => { enc.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); };
-  chars.onClose = () => { chars.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); };
+  board.onClose = () => { board.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); refreshMeta(); };
+  enc.onClose = () => { enc.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); refreshMeta(); };
+  chars.onClose = () => { chars.hide(); menu.showMain(diff, muted, progress.snapshot().coins, skin); refreshMeta(); };
   chars.onSelect = (id) => { if (charState().owned.includes(id)) pick(id); };
   chars.onBuy = (id) => {
     const c = charById(id), p = progress.snapshot();
@@ -916,6 +1151,21 @@ export function createScene(parent: HTMLElement): Game {
     }
     voice(r);
     creatures.start(r);
+    if (reelNo > 1) scatterCoins(6);
+    // редкое «золотое» выпадение (не на первом барабане): дождь монет, двойной хаос или босс
+    if (reelNo > 1 && Math.random() < 0.18) {
+      const kind = (['coins', 'double', 'boss'] as const)[Math.floor(Math.random() * 3)];
+      reels.gold();
+      questEvent('reel_rare', { kind });
+      setTimeout(() => {
+        if (state !== 'play') return;
+        sfx.play('tada', 0, 0.8, 1.2);
+        cam.shake(0.2);
+        if (kind === 'coins') { ui.announce(L('ЗОЛОТОЙ ДОЖДЬ! СОБИРАЙ!', 'GOLDEN RAIN! GRAB IT!'), '#ffd23a'); scatterCoins(22); }
+        else if (kind === 'double') { ui.announce(L('ДВОЙНОЙ ХАОС!', 'DOUBLE CHAOS!'), '#ff5ad2'); creatures.start(r); }
+        else { ui.announce(L('БОСС! ОГРОМНЫЙ!', 'BOSS! HUGE ONE!'), '#ff3a3a'); creatures.start({ n: 1, adj: 'giant', noun: r.noun }); scatterCoins(8); }
+      }, 1300);
+    }
     // первая волна раунда: один крупный метеор прямо в игрока, с меткой — сразу понятно, что надо бежать
     if (reelNo === 1 && r.noun !== 'meteor') setTimeout(() => { if (state === 'play' && mode === 'round') { creatures.start({ n: 1, adj: 'plain', noun: 'meteor' }, 1); ui.announce(L('БЕГИ ИЗ КРУГА!', 'RUN OUT OF THE CIRCLE!'), '#ff6a3a'); } }, 2600);
   };
@@ -930,7 +1180,12 @@ export function createScene(parent: HTMLElement): Game {
     if (state === 'dead') return;
     t += dt;
     if (state === 'play') ui.setTime(ROUND - t);
-    if (state === 'play' && reelNo < REELS_AT.length && t >= REELS_AT[reelNo]) { reels.spin(onReel, reelPlan(reelNo)); reelNo++; }
+    if (state === 'play' && reelNo < REELS_AT.length && t >= REELS_AT[reelNo]) {
+      // второй барабан: ребёнок сам выбирает свойство из двух (заказчик 04.12 — «свой выбор»)
+      const opts = reelNo === 1 ? ADJ_IDS.filter((a) => a !== 'plain').sort(() => Math.random() - 0.5).slice(0, 2) : undefined;
+      reels.spin(onReel, reelPlan(reelNo), { choice: opts });
+      reelNo++;
+    }
     // заранее предупреждаем: лава не должна заставать врасплох
     if (!lavaWarned && t >= LAVA_STEPS[0].at - 3) { lavaWarned = true; ui.announce(L('ЛАВА СКОРО! ЗАБИРАЙСЯ ВЫШЕ!', 'LAVA SOON! CLIMB UP!'), '#ffb02a'); sfx.play('checkpoint', 0); }
     while (lavaStep < LAVA_STEPS.length && t >= LAVA_STEPS[lavaStep].at) {
@@ -1005,7 +1260,17 @@ export function createScene(parent: HTMLElement): Game {
     // после удара мигаем: видно, что сейчас неуязвим
     if (hurtT > 0) { hurtT -= dt; player.root.visible = state !== 'dead' && (hurtT <= 0 || Math.floor(hurtT * 12) % 2 === 0); }
     surface.update(dt);
-    creatures.update(dt);
+    if (pw.freeze <= 0) creatures.update(dt);   // заморозка: все существа и падающее стоят
+    {
+      const got = pickups.update(dt, state === 'play' ? ctl.pos : null, pw.magnet > 0);
+      if (got.coins) { arenaCoins += got.coins; sfx.play('coin', 0.1, 0.7, 1 + Math.random() * 0.2); ui.setCoins(arenaCoins); onCoin(got.coins); }
+      if (got.power) { applyPower(got.power); onPower(got.power); }
+      let shown: PowerId | null = null;
+      for (const k in pw) { const id = k as PowerId; if (pw[id] > 0) { pw[id] -= dt; shown = id; if (pw[id] <= 0 && id === 'jump') ctl.jumpMul = 1; } }
+      ui.setPower(shown ? { text: L(POWERS[shown].ru, POWERS[shown].en), color: POWERS[shown].css, left: pw[shown] } : null);
+      // бонусы с неба: раз в ~11 с идущего раунда, пока ещё нет лавы
+      if (state === 'play' && started && lavaStep === 0 && (powerT -= dt) <= 0) { powerT = 10 + Math.random() * 3; if (!pickups.powerOnField) dropPower(); }
+    }
     flames.commit(dt);
     bolts.commit(dt);
     hail.update(dt);
@@ -1018,6 +1283,17 @@ export function createScene(parent: HTMLElement): Game {
       sparkT = 0.12;
     }
     bots.update(dt, state === 'play' ? ctl : null, cam.camera.position);   // с игроком тоже толкаются
+    // «Последний выживший»: громко считаем оставшихся, пережил всех — награда
+    if (state === 'play' && bots.alive < botsLeft) {
+      botsLeft = bots.alive;
+      if (botsLeft === 0 && !lastStanding) {
+        lastStanding = true;
+        arenaCoins += 20; ui.setCoins(arenaCoins);
+        ui.announce(L('ТЫ ПОСЛЕДНИЙ ВЫЖИВШИЙ! +20', 'LAST ONE STANDING! +20'), '#ffd23a');
+        sfx.play('cheer', 0.03); fx.emit('confetti', tmp.copy(ctl.pos).setY(ctl.pos.y + 2), 1.5);
+        questEvent('last_standing');
+      } else if (botsLeft > 0) ui.newCard(L('Игрок выбыл!', 'Player out!'), L(`Осталось ${botsLeft + 1}`, `${botsLeft + 1} left`), '');
+    }
     fx.update(dt);
     dust.update(dt);
     dustLeft = DUST_FRAME;
@@ -1031,7 +1307,7 @@ export function createScene(parent: HTMLElement): Game {
     addEventListener('keydown', (e) => { if (e.code === 'KeyQ') quality.set((quality.tier + 1) % 4); });
     Object.assign(window, { __renderer: renderer, __THREE: THREE, __scene: scene, __ctl: ctl, __cam: cam, __tick: tick, __quality: quality, __restart: (d: Difficulty = 'normal') => { diff = d; startRound(); }, __creatures: creatures, __reels: reels, __physics: physics, __stormInfo: () => storm.info(),
       // автопрогон (tools/playtest.cjs): состояние раунда для бота-тестера
-      __heightAt: heightAt, __impactAt: impactAt, __bots: bots, __mode: () => mode, __revive: () => revive(), __die: () => die('test'), __tut: () => tutorial.current, __paused: () => paused, __ui: { main: () => showMain(), round: () => startRound(), pause: () => menu.onPause?.(), result: (w: boolean) => { state = w ? 'win' : 'dead'; reels.hide(); finish(w); }, chars: () => menu.onCharacters?.(), enc: () => menu.onEncyclopedia?.(), board: () => menu.onLeaderboard?.() }, __dust: dust, __surface: surface, __hill: () => hill, __map: (m: MapId) => menu.onMap?.(m),
+      __heightAt: heightAt, __impactAt: impactAt, __bots: bots, __mode: () => mode, __revive: () => revive(), __die: () => die('test'), __tut: () => tutorial.current, __paused: () => paused, __ui: { main: () => showMain(), round: () => startRound(), pause: () => menu.onPause?.(), result: (w: boolean) => { state = w ? 'win' : 'dead'; reels.hide(); finish(w); }, chars: () => menu.onCharacters?.(), enc: () => menu.onEncyclopedia?.(), board: () => menu.onLeaderboard?.() }, __dust: dust, __surface: surface, __hill: () => hill, __map: (m: MapId) => selectMap(m, false),
       __state: () => ({ t, state, started, deathCause, hearts, hits, reacted: Object.fromEntries(reacted), cells: surface.counts(), lava: lava.level, dummies: bots.alive, reels: reelLog.slice() }) });
   }
 
@@ -1066,6 +1342,7 @@ export function createScene(parent: HTMLElement): Game {
         [C.trunk]: 'bark', [C.leaves]: 'leaves', [C.fence]: 'wood', [C.post]: 'wood',
         [C.sand]: 'sand', [C.sandRock]: 'sandstone', [C.pyr]: 'sandstone', [C.pyrDark]: 'sandstone', [C.ruin]: 'sandstone', [C.adobe]: 'sand',
         [C.palmTrunk]: 'palmbark', [C.palm]: 'palmleaf', [C.cactus]: 'cactus',
+        [C.iceDark]: 'stone',
       }, quality.tier === 0 ? 1 : 4);
       onProgress(0.5);
       // персонажи (этап 8): все модели сразу (18) — соперники каждый раунд в новых обликах, ~1,5 МБ
@@ -1081,6 +1358,7 @@ export function createScene(parent: HTMLElement): Game {
       // докомпилирует шейдер под их раскладку вершин только на первом НАСТОЯЩЕМ рисовании — это и было
       // «стоп на секунду, когда барабан выкинул новых существ» (tools/fps.cjs ловил долгие задачи 0,7–1 с).
       // Поэтому на кадр прогрева у каждой стаи 1 копия, у буферов — полный диапазон, отсечение выключено.
+      pickups.warm();
       const hidden: THREE.Object3D[] = [];
       const undo: (() => void)[] = [];
       scene.traverse((o) => {

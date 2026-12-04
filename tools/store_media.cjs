@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Материалы витрины Playgama (только локально, НИЧЕГО не загружает):
-//   node tools/store_media.cjs [--map=hills|pyramid]
+//   node tools/store_media.cjs [--map=hills|pyramid|winter]
 // Английская версия, 1920×1080. Время шагает ровно на 1/30 с на кадр (свой цикл игры остановлен), игрока ведёт
 // бот (убегает от существ, на финале лезет на холм), включено бессмертие — запись идёт весь раунд.
 // Кадры: store/playgama/frames/00000.jpg …; плюс снимки меню и персонажей: store/playgama/shots/.
@@ -37,7 +37,7 @@ const SECONDS = Number((process.argv.find((a) => a.startsWith("--seconds=")) || 
     const W = window;
     W.__ui.round(); W.__ui.result(false);   // отметить «первый раунд сыгран» — обучение в ролик не попадёт
     W.__ui.main();
-    if (map === 'pyramid') document.querySelector('.mnu-map')?.click();
+    W.__map(map);
   }, MAP);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(SHOTS, 'menu.jpg'), type: 'jpeg', quality: 92 });

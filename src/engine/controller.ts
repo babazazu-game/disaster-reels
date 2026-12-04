@@ -43,6 +43,8 @@ export class Controller {
   grip = 1;
   /** Множитель скорости бега (слизь под ногами — 0,45). */
   speedMul = 1;
+  /** Множитель прыжка (бонус «супер-прыжок»). */
+  jumpMul = 1;
   /** События для звука и эффектов: игра подписывается, контроллер о звуке не знает. */
   onJump?: () => void;
   onLand?: (speed: number) => void;
@@ -86,7 +88,7 @@ export class Controller {
     this.sinceJumpPress += dt;
     this.sinceGround = this.grounded ? 0 : this.sinceGround + dt;
     if (this.sinceJumpPress <= BUFFER && this.sinceGround <= COYOTE && this.vel.y <= 0.01) {
-      this.vel.y = MOVE.jumpV;
+      this.vel.y = MOVE.jumpV * this.jumpMul;
       this.grounded = false;
       this.onJump?.();
       this.sinceGround = 99;
