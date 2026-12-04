@@ -383,7 +383,7 @@ function injectCss(): void {
   -webkit-text-stroke:clamp(3px,calc(var(--w)*.009),7px) var(--ink);paint-order:stroke fill;text-shadow:0 .08em #522257}
 .reel:first-child{flex:.65}
 .reel-track{position:absolute;inset:0}
-.reel.rolling .reel-track{filter:blur(.7px);will-change:transform}
+.reel-track{will-change:transform}
 .reels-choice{display:none;position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:10px;padding:10px 14px;border-radius:20px;background:#fff;border:3px solid #4f3471;box-shadow:0 5px 0 #4f3471;text-align:center;font:900 16px/1.1 Nunito,"Arial Black",system-ui,sans-serif;color:#2a1250;z-index:3;white-space:nowrap}
 .reels.choosing .reels-choice{display:block;animation:reel-recount .4s ease-out}
 .reels.choosing .reels-stop{opacity:.35}
