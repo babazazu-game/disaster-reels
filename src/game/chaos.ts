@@ -321,7 +321,7 @@ export class Surface {
   update(dt: number): void {
     for (let k = 0; k < this.state.length; k++) {
       const state = this.state[k];
-      if (state === Cell.None || state === Cell.Ice) continue;
+      if (state === Cell.None || state === Cell.Ice || state === Cell.Wet || state === Cell.Slime) continue;   // лёд, лужи и слизь лежат до конца раунда
       this.timer[k] -= dt;
       if (this.timer[k] <= 0) {
         if (state === Cell.Shock) this.setCell(k, Cell.Wet, WET);

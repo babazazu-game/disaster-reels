@@ -53,7 +53,7 @@ const FEW: Partial<Record<NounId, number>> = { ufo: 3, tornado: 2, dino: 4 };
 const BEAM_ON = 3, BEAM_OFF = 2.2;   // луч НЛО: светит / пауза — успеть выскочить
 const ABDUCT = 1.1;                  // столько в луче — и тебя забрали
 /** Пчёлы: летают на любую высоту (на башне не спрятаться), но медленнее игрока и живут недолго — потом улетают. */
-const BEE_SPEED = 4.6, BEE_LIFE = 20, BEE_BACK = 1.2;   // после укуса отлетают на BEE_BACK с — не жалят каждый кадр
+const BEE_SPEED = 4.6, BEE_LIFE = Infinity, BEE_BACK = 1.2;   // пчёлы не улетают (заказчик 04.12: «хаос должен оставаться»)   // после укуса отлетают на BEE_BACK с — не жалят каждый кадр
 /** Валуны: катятся по прямой от края, перед стартом трясутся и показывают дорожку. */
 const ROLL_SPEED = 7.5, ROLL_WARN = 1.0, ROLL_MAX = 10;
 /** Лягушки: прыжок до FROG_JUMP м вперёд и до FROG_HIGH м вверх — достают до вершины башни. */
@@ -391,13 +391,15 @@ export class Creatures {
     const nx = m.x + m.dx * sp * dt, nz = m.z + m.dz * sp * dt;
     // упёрся в стену (ящик, холм выше полуметра) — разбился в пыль
     const wall = this.h.heightAt(nx + m.dx * R * 0.8, nz + m.dz * R * 0.8);
-    if (wall > m.y + 0.6 * R && m.y <= m.ground + 0.2) {
-      m.live = false;
-      this.fx.emit('dust', this.v.set(m.x, m.y + R, m.z), 1.6 * R);
-      this.fx.emit('poof', this.v.set(m.x, m.y + R, m.z), 1.1 * R, [0x9a958f, 0x77736e, 0xd6d0c4]);
-      this.h.land?.(m.x, m.y, m.z, 2 * R);
-      this.h.hitDummies(m.x, m.y, m.z, R + 0.8, false);
-      return true;
+    // упёрся в стену или в край острова — отскакивает и катится дальше (заказчик 04.12: «хаос должен оставаться»)
+    const edge = Math.abs(nx) > this.half - R - 0.3 || Math.abs(nz) > this.half - R - 0.3;
+    if (edge || (wall > m.y + 0.6 * R && m.y <= m.ground + 0.2)) {
+      this.fx.emit('dust', this.v.set(m.x, m.y + R, m.z), 1.2 * R);
+      this.h.land?.(m.x, m.y, m.z, 1.2 * R);
+      const p = this.h.target();   // отскок в сторону игрока, с разбросом
+      const a = (p ? Math.atan2(p.x - m.x, p.z - m.z) : Math.atan2(-m.dx, -m.dz)) + (Math.random() - 0.5) * 1.6;
+      m.dx = Math.sin(a); m.dz = Math.cos(a);
+      return false;
     }
     m.x = nx; m.z = nz;
     m.roll += (sp * dt) / R;
